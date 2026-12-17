@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#0c1018">
+  <meta name="description" content="Herkesin birlikte oluşturduğu devasa çevrimiçi piksel dünyası.">
+  <title>Pixel Dünya | Herkesin Tuvali</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#"><span class="brand-icon">▦</span><span>PIXEL<span class="brand-purple">DÜNYA</span><small>HERKESİN TUVALİ</small></span></a>
+    <div class="top-center"><span class="online-indicator"></span><strong id="onlineCount">0</strong><span>oyuncu çevrimiçi</span><i></i><strong id="pixelCount">0</strong><span>piksel yerleştirildi</span></div>
+    <button id="profileButton" class="profile-button"><span class="avatar">P</span><span id="playerNameLabel">Misafir</span><b>⌄</b></button>
+  </header>
+
+  <main class="app-layout">
+    <section class="map-area">
+      <canvas id="world" aria-label="Ortak piksel haritası"></canvas>
+      <div class="map-top-left"><span class="live-pill"><i></i> CANLI DÜNYA</span><span class="world-pill">65.536 × 65.536</span></div>
+      <div class="map-bottom-left"><span id="coordinates">X: 32768 · Y: 32768</span><span class="map-tip">Sürükle: hareket <b>·</b> Tekerlek: zoom <b>·</b> Tıkla: seç</span></div>
+      <div class="map-controls">
+        <button id="zoomIn" title="Yakınlaştır">+</button><button id="zoomOut" title="Uzaklaştır">−</button><button id="centerMap" title="Merkeze dön">⌖</button>
+      </div>
+      <div class="minimap-wrap"><div class="minimap-title">DÜNYA GÖRÜNÜMÜ</div><canvas id="minimap" width="160" height="100"></canvas><div class="minimap-caption">Harita merkezi</div></div>
+    </section>
+
+    <aside class="rightbar">
+      <section class="card draw-card">
+        <div class="section-title"><span><i class="title-mark">▦</i> PİKSEL ATÖLYESİ</span><span class="tag">30 RENK</span></div>
+        <div id="palette" class="palette"></div>
+        <div class="color-detail"><span>SEÇİLİ RENK</span><strong id="selectedHex">#FFFFFF</strong><i id="selectedSwatch"></i></div>
+        <div class="selected-pixel">
+          <div class="pixel-preview" id="pixelPreview"><span>+</span></div>
+          <div><strong id="selectedTitle">Bir piksel seç</strong><small id="selectedDescription">Haritada boş bir nokta seçerek başla.</small></div>
+        </div>
+        <button id="placeButton" class="place-button" disabled><span>✦</span> PİKSEL YERLEŞTİR</button>
+        <div class="pixel-tools"><button id="undoButton" disabled>↶ SON PİKSELİ GERİ AL</button><button id="reportButton" disabled>⚑ BİLDİR</button></div>
+        <div class="cooldown-line"><div id="cooldownFill"></div></div>
+        <div class="cooldown-text" id="cooldownText">Yerleştirme hazır olduğunda burada görünür.</div>
+      </section>
+
+      <section class="card stats-card">
+        <div class="section-title"><span><i class="title-mark">◈</i> TOPLULUK</span><span class="tag tag-live">● CANLI</span></div>
+        <div class="community-stats">
+          <div><strong id="communityOnline">0</strong><small>ÇEVRİMİÇİ</small></div>
+          <div><strong id="communityPixels">0</strong><small>TOPLAM PİKSEL</small></div>
+        </div>
+        <div class="section-title leaderboard-heading"><span><i class="title-mark">♛</i> PİKSEL LİDERLERİ</span><span class="tag">TOP 10</span></div>
+        <div id="leaderboard" class="leaderboard"><div class="empty-state">İlk pikseli yerleştirerek listeye gir!</div></div>
+      </section>
+
+      <section class="card chat-card">
+        <div class="section-title"><span><i class="title-mark">◌</i> GLOBAL SOHBET</span><span class="tag tag-live">● AKTİF</span></div>
+        <div id="chatMessages" class="chat-messages"><div class="system-message">Dünyaya hoş geldin! Birlikte güzel şeyler oluşturalım.</div></div>
+        <form id="chatForm" class="chat-form"><input id="chatInput" maxlength="180" placeholder="Mesajını yaz..." autocomplete="off"><button aria-label="Gönder">➤</button></form>
+      </section>
+      <footer>PIXEL DÜNYA <span>•</span> BETA 3.0 <span>•</span> <a href="/health" target="_blank">SUNUCU DURUMU</a> <span>•</span> <a id="adminLink" href="/admin.html" style="display:none">MOD PANELİ</a></footer>
+    </aside>
+  </main>
+
+  <div id="nameModal" class="modal hidden">
+    <form id="nameForm" class="modal-box auth-box">
+      <div class="modal-symbol">▦</div><h1>Pixel Dünya'ya katıl</h1><p>Hesap aç, piksellerini ve skorunu koru.</p>
+      <div class="auth-tabs"><button type="button" id="loginTab" class="active">GİRİŞ YAP</button><button type="button" id="registerTab">KAYIT OL</button></div>
+      <input id="nameInput" maxlength="18" placeholder="Oyuncu adı (3-18 karakter)" autocomplete="username">
+      <input id="passwordInput" type="password" minlength="8" maxlength="72" placeholder="Şifre (en az 8 karakter)" autocomplete="current-password">
+      <div id="authError" class="auth-error"></div>
+      <button id="authSubmit" class="place-button">GİRİŞ YAP <span>→</span></button>
+      <small>Kullanıcı adında harf, rakam ve alt çizgi kullanabilirsin.</small>
+    </form>
+  </div>
+  <div id="toast" class="toast"></div>
+  <script src="/socket.io/socket.io.js"></script><script src="/app.js"></script>
+</body>
+</html>

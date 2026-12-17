@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pixel Dünya | Moderasyon</title><link rel="stylesheet" href="/style.css"><style>
+body{overflow:auto}.admin-wrap{max-width:900px;margin:30px auto;padding:0 16px}.admin-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}.admin-head h1{font-size:22px}.report{background:#131a27;border:1px solid #2a3549;border-radius:10px;padding:14px;margin:10px 0;display:grid;grid-template-columns:1fr auto;gap:12px}.report small{color:#8997ac}.actions{display:flex;gap:7px;align-items:center}.actions button{background:#263248;border:1px solid #3b4961;color:white;border-radius:6px;padding:8px;font-size:10px}.actions .danger{background:#612c3b;border-color:#874153}.status{color:#8d7cff;font-size:12px}
+</style></head><body>
+<header class="topbar"><a class="brand" href="/"><span class="brand-icon">▦</span><span>PIXEL<span class="brand-purple">DÜNYA</span><small>MODERASYON PANELİ</small></span></a><a href="/" style="color:#a99cff;text-decoration:none">← Haritaya dön</a></header>
+<main class="admin-wrap"><div class="admin-head"><h1>Açık piksel bildirimleri</h1><button id="refresh" class="profile-button">YENİLE</button></div><div id="status" class="status">Yükleniyor...</div><div id="reports"></div></main>
+<script>
+const token=localStorage.getItem("pixel-token");
+const statusEl=document.getElementById("status"),list=document.getElementById("reports");
+async function api(url,options={}){const r=await fetch(url,{...options,headers:{...(options.headers||{}),Authorization:"Bearer "+token,"Content-Type":"application/json"}});const d=await r.json();if(!r.ok)throw Error(d.error||"İşlem başarısız");return d;}
+async function load(){list.replaceChildren();if(!token){statusEl.textContent="Önce ana sayfadan yönetici hesabınla giriş yap.";return;}
+try{const d=await api("/api/admin/reports");statusEl.textContent=d.reports.length+" açık bildirim";
+if(!d.reports.length){statusEl.textContent="Açık bildirim yok. Her şey sakin.";return;}
+d.reports.forEach(r=>{const card=document.createElement("section");card.className="report";const info=document.createElement("div");const title=document.createElement("strong");title.textContent="Piksel: "+r.key;const meta=document.createElement("small");meta.textContent="Yerleştiren: "+r.pixelBy+" · Bildiren: "+r.reporter+" · "+new Date(r.at).toLocaleString("tr-TR");info.append(title,document.createElement("br"),meta);const actions=document.createElement("div");actions.className="actions";const keep=document.createElement("button");keep.textContent="İncelendi";keep.onclick=()=>act(r.id,"resolve");const remove=document.createElement("button");remove.className="danger";remove.textContent="Pikseli kaldır";remove.onclick=()=>act(r.id,"remove-pixel");actions.append(keep,remove);card.append(info,actions);list.append(card);});
+}catch(e){statusEl.textContent=e.message;}}
+async function act(id,action){try{await api("/api/admin/reports/"+id+"/"+action,{method:"POST"});await load();}catch(e){statusEl.textContent=e.message;}}
+document.getElementById("refresh").onclick=load;load();
+</script></body></html>

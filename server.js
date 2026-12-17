@@ -5,13 +5,14 @@ const path = require("path");
 const crypto = require("crypto");
 const { Server } = require("socket.io");
 const { Pool } = require("pg");
+const { isLandWorld } = require("./land");
 
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: true }, maxHttpBufferSize: 1e5 });
 
 const PORT = process.env.PORT || 3000;
-const WORLD_SIZE = 65536, CHUNK_SIZE = 64;
+const WORLD_SIZE = 65536, WORLD_HEIGHT = 65536, CHUNK_SIZE = 64;
 const COOLDOWN_MS = 3000, CHAT_COOLDOWN_MS = 1200, MAX_CHAT_LENGTH = 180;
 const DATA_DIR = path.join(__dirname, "data");
 const STATE_FILE = path.join(DATA_DIR, "state.json");
@@ -26,7 +27,7 @@ let dbPool = null;
 let dbReady = false;
 let persistQueue = Promise.resolve();
 
-app.use(express.json({ limit: "20kb" }));
+app.use(express.json({ limit: "350kb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
 function readJson(file, fallback) {
@@ -55,6 +56,7 @@ let pixels = state.pixels || {}, stats = state.stats || {}, history = state.hist
 let accounts = readJson(ACCOUNTS_FILE, {});
 let sessions = readJson(SESSIONS_FILE, {});
 let reports = readJson(REPORTS_FILE, []);
+let chatMessages = readJson(path.join(DATA_DIR, "chat.json"), []);
 let totalPixels = Object.keys(pixels).length;
 const chunks = new Map(), onlineNames = new Map(), onlineAccounts = new Map();
 
@@ -88,7 +90,7 @@ function accountFromToken(token) {
   return session ? accounts[session.accountId] || null : null;
 }
 function publicAccount(account) {
-  return { id: account.id, username: account.username, pixelsPlaced: account.pixelsPlaced, role: isAdmin(account) ? "admin" : account.role };
+  return { id: account.id, username: account.username, pixelsPlaced: account.pixelsPlaced, avatar: account.avatar || null, role: isAdmin(account) ? "admin" : account.role };
 }
 function requireAccount(req, res, next) {
   const auth = String(req.headers.authorization || "");
@@ -141,6 +143,18 @@ app.post("/api/login", authRateLimit, (req, res) => {
 });
 
 app.get("/api/me", requireAccount, (req,res) => res.json({ ok:true, account:publicAccount(req.account) }));
+app.put("/api/profile/avatar", requireAccount, (req,res) => {
+  const avatar=String(req.body && req.body.avatar || "");
+  if(avatar && (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(avatar) || avatar.length>260000))
+    return res.status(400).json({ok:false,error:"Fotoğraf geçersiz veya çok büyük. Daha küçük bir görsel seç."});
+  req.account.avatar=avatar||null;accounts[req.account.id]=req.account;writeJson(ACCOUNTS_FILE,accounts);
+  res.json({ok:true,account:publicAccount(req.account)});
+});
+app.get("/api/profile/:username", (req,res)=>{
+  const a=Object.values(accounts).find(x=>x.usernameLower===String(req.params.username).toLowerCase());
+  if(!a)return res.status(404).json({ok:false,error:"Oyuncu bulunamadı."});
+  res.json({ok:true,profile:{username:a.username,avatar:a.avatar||null,pixelsPlaced:a.pixelsPlaced||0,createdAt:a.createdAt}});
+});
 app.post("/api/logout", requireAccount, (req,res) => {
   delete sessions[req.tokenHash]; writeJson(SESSIONS_FILE, sessions);
   res.json({ ok:true });
@@ -218,7 +232,9 @@ io.use((socket,next)=>{
 io.on("connection",socket=>{
   socket.data.username=socket.data.account?socket.data.account.username:"Misafir";
   socket.data.lastPixelAt=0;socket.data.lastChatAt=0;socket.data.lastViewportAt=0;
-  socket.emit("world:init",{worldSize:WORLD_SIZE,chunkSize:CHUNK_SIZE,cooldown:COOLDOWN_MS,totalPixels});
+  socket.emit("world:init",{worldSize:WORLD_SIZE,worldHeight:WORLD_HEIGHT,chunkSize:CHUNK_SIZE,cooldown:COOLDOWN_MS,totalPixels});
+  socket.emit("world:overview",Object.values(pixels).slice(-12000).map(p=>({x:p.x,y:p.y,color:p.color,by:p.by,accountId:p.accountId||null})));
+  socket.emit("chat:history",chatMessages.slice(-MAX_CHAT_HISTORY));
   if(socket.data.account){
     const a=socket.data.account;
     onlineAccounts.set(a.id,socket.id);
@@ -228,9 +244,9 @@ io.on("connection",socket=>{
 
   socket.on("viewport:request",bounds=>{
     const now=Date.now();if(now-socket.data.lastViewportAt<100)return;socket.data.lastViewportAt=now;
-    const minX=clampInt(bounds&&bounds.minX,0,WORLD_SIZE-1),minY=clampInt(bounds&&bounds.minY,0,WORLD_SIZE-1);
-    const maxX=clampInt(bounds&&bounds.maxX,0,WORLD_SIZE-1),maxY=clampInt(bounds&&bounds.maxY,0,WORLD_SIZE-1);
-    if([minX,minY,maxX,maxY].some(v=>v===null)||maxX<minX||maxY<minY||maxX-minX>6000||maxY-minY>6000)return;
+    const minX=clampInt(bounds&&bounds.minX,0,WORLD_SIZE-1),minY=clampInt(bounds&&bounds.minY,0,WORLD_HEIGHT-1);
+    const maxX=clampInt(bounds&&bounds.maxX,0,WORLD_SIZE-1),maxY=clampInt(bounds&&bounds.maxY,0,WORLD_HEIGHT-1);
+    if([minX,minY,maxX,maxY].some(v=>v===null)||maxX<minX||maxY<minY||maxX-minX>12000||maxY-minY>12000)return;
     const result=[];
     for(let cy=Math.floor(minY/CHUNK_SIZE);cy<=Math.floor(maxY/CHUNK_SIZE);cy++){
       for(let cx=Math.floor(minX/CHUNK_SIZE);cx<=Math.floor(maxX/CHUNK_SIZE);cx++){
@@ -247,9 +263,10 @@ io.on("connection",socket=>{
     if(!account){socket.emit("pixel:rejected",{reason:"auth",message:"Piksel yerleştirmek için hesap aç veya giriş yap."});return;}
     const now=Date.now(),wait=COOLDOWN_MS-(now-socket.data.lastPixelAt);
     if(wait>0){socket.emit("pixel:rejected",{wait});return;}
-    const x=clampInt(payload&&payload.x,0,WORLD_SIZE-1),y=clampInt(payload&&payload.y,0,WORLD_SIZE-1);
+    const x=clampInt(payload&&payload.x,0,WORLD_SIZE-1),y=clampInt(payload&&payload.y,0,WORLD_HEIGHT-1);
     const color=String(payload&&payload.color||"").toLowerCase();
     if(x===null||y===null||!/^#[0-9a-f]{6}$/.test(color))return;
+    if(!isLandWorld(x,y,WORLD_SIZE,WORLD_HEIGHT)){socket.emit("pixel:rejected",{reason:"water",message:"Burasi su alani. Yalnizca karaya piksel koyabilirsin."});return;}
     const key=`${x},${y}`,previous=pixels[key]||null;
     const pixel={x,y,color,by:account.username,accountId:account.id,at:now};
     pushHistory(key,previous,pixel);
@@ -280,7 +297,7 @@ io.on("connection",socket=>{
   });
 
   socket.on("pixel:report",payload=>{
-    const x=clampInt(payload&&payload.x,0,WORLD_SIZE-1),y=clampInt(payload&&payload.y,0,WORLD_SIZE-1);
+    const x=clampInt(payload&&payload.x,0,WORLD_SIZE-1),y=clampInt(payload&&payload.y,0,WORLD_HEIGHT-1);
     if(x===null||y===null)return;
     const key=`${x},${y}`,pixel=pixels[key];if(!pixel){socket.emit("action:error",{message:"Bu konumda bildirilecek piksel yok."});return;}
     const duplicate=reports.some(r=>r.key===key&&r.reporterId===(socket.data.account&&socket.data.account.id||socket.id)&&Date.now()-r.at<3600000);
@@ -291,11 +308,17 @@ io.on("connection",socket=>{
     socket.emit("report:received");
   });
 
-  socket.on("chat:send",raw=>{
+  socket.on("chat:send",async raw=>{
     const now=Date.now();if(now-socket.data.lastChatAt<CHAT_COOLDOWN_MS)return;
     const message=String(raw||"").replace(/[<>]/g,"").trim().slice(0,MAX_CHAT_LENGTH);
     if(!message)return;socket.data.lastChatAt=now;
-    io.emit("chat:message",{name:socket.data.username,message,time:now});
+    const entry={id:crypto.randomUUID(),name:socket.data.username,accountId:socket.data.account?.id||null,avatar:socket.data.account?.avatar||null,message,time:now};
+    chatMessages.push(entry);if(chatMessages.length>MAX_CHAT_HISTORY)chatMessages=chatMessages.slice(-MAX_CHAT_HISTORY);
+    try {
+      if(dbPool&&dbReady) await dbPool.query("INSERT INTO pixel_world_store (key,value,updated_at) VALUES ('chat.json',$1::jsonb,NOW()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()",[JSON.stringify(chatMessages)]);
+      else writeJson(path.join(DATA_DIR,"chat.json"),chatMessages);
+      io.emit("chat:message",entry);
+    } catch(err) { chatMessages=chatMessages.filter(m=>m.id!==entry.id); socket.emit("chat:error",{message:"Mesaj kaydedilemedi. Tekrar dene."}); console.error("Chat save error:",err.message); }
   });
 
   socket.on("disconnect",()=>{
@@ -307,7 +330,7 @@ io.on("connection",socket=>{
 async function initializeDatabase() {
   if (!process.env.DATABASE_URL) {
     console.log("DATABASE_URL tanımlı değil. Yerel JSON depolama kullanılacak.");
-    server.listen(PORT, "0.0.0.0", () => console.log(`Pixel Dünya 3.0 hazır: http://localhost:${PORT}`));
+    server.listen(PORT, "0.0.0.0", () => console.log(`PixelBaykal hazır: http://localhost:${PORT}`));
     return;
   }
 
@@ -335,6 +358,7 @@ async function initializeDatabase() {
     accounts = stored["accounts.json"] || accounts;
     sessions = stored["sessions.json"] || sessions;
     reports = stored["reports.json"] || reports;
+    chatMessages = stored["chat.json"] || chatMessages;
     totalPixels = Object.keys(pixels).length;
     chunks.clear();
     for (const pixel of Object.values(pixels)) indexPixel(pixel);
@@ -344,7 +368,8 @@ async function initializeDatabase() {
       ["state.json", { pixels, stats, history }],
       ["accounts.json", accounts],
       ["sessions.json", sessions],
-      ["reports.json", reports]
+      ["reports.json", reports],
+      ["chat.json", chatMessages]
     ];
     for (const [key, value] of seed) {
       await dbPool.query(
@@ -355,7 +380,7 @@ async function initializeDatabase() {
     console.log("PostgreSQL veritabanı ilk kez hazırlandı.");
   }
   dbReady = true;
-  server.listen(PORT, "0.0.0.0", () => console.log(`Pixel Dünya 3.0 hazır: http://localhost:${PORT}`));
+  server.listen(PORT, "0.0.0.0", () => console.log(`PixelBaykal hazır: http://localhost:${PORT}`));
 }
 
 initializeDatabase().catch(err => {

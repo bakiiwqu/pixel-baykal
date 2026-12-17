@@ -1,8 +1,8 @@
 {
-  "name": "pixel-dunya",
-  "version": "3.1.0",
+  "name": "pixelbaykal",
+  "version": "4.0.0",
   "private": true,
-  "description": "Kalıcı PostgreSQL veritabanı destekli gerçek zamanlı ortak piksel dünyası",
+  "description": "PixelBaykal: kalıcı veritabanlı küresel ortak piksel haritası",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

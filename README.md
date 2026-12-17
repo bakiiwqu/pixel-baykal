@@ -1,35 +1,38 @@
-# PixelBaykal 4.0
+# PixelBaykal 5.0
 
-PixelBaykal, herkesin aynı dünya haritası üzerinde piksel yerleştirdiği gerçek zamanlı çok oyunculu bir web uygulamasıdır.
+PixelBaykal is a real-time collaborative pixel canvas using a geographic world map.
 
-## Özellikler
-- Equirectangular dünya haritası, kıta silüetleri ve deniz üzerinde piksel yerleştirmeyi engelleyen sunucu doğrulaması
-- Renk seçip karaya dokunarak doğrudan piksel yerleştirme
-- Socket.IO ile canlı piksel güncellemeleri ve çevrimiçi oyuncu sayısı
-- PostgreSQL/Neon üzerinde hesap, oturum, piksel ve sohbet geçmişi saklama
-- Kullanıcı profilleri ve sıkıştırılmış profil fotoğrafı yükleme
-- Kalıcı global sohbet geçmişi, liderlik tablosu, piksel geri alma ve moderasyon raporları
-- Mobil uyumlu sade arayüz
+## Features
 
-## Çalıştırma
-Node.js 18 veya üzeri gerekir.
+- Geographic coastline outlines with land-only pixel placement (checked by both browser and server).
+- Pan, pinch zoom, mouse-wheel zoom, center-map control, and direct tap-to-place after choosing a color.
+- Neon/PostgreSQL persistence for world pixels, accounts, sessions, moderation reports, and global chat history.
+- Persistent global chat, player leaderboard, account login/registration, and profile avatar upload.
+- JSON API responses for errors and a `/health` endpoint. The web process starts before the database connection is ready and retries PostgreSQL in the background, avoiding an application-process exit on a temporary database outage.
 
-```bash
-npm install
-npm start
-```
+## Local run
 
-Tarayıcı: `http://localhost:3000`
+1. Install Node.js 18 or newer.
+2. Run `npm install`.
+3. Set `DATABASE_URL` to a PostgreSQL connection string for persistent storage. Without it, the app uses local JSON files in `data/` (local files may be ephemeral on hosted platforms).
+4. Optionally set `ADMIN_USERNAME` to the account name that should receive the moderation role.
+5. Run `npm start` and open `http://localhost:3000`.
 
-## Render + Neon
-Render Web Service ayarları:
-- Build Command: `npm install`
-- Start Command: `npm start`
-- Root Directory: boş
-- Environment: `DATABASE_URL` = Neon PostgreSQL connection string
-- `ADMIN_USERNAME` = moderatör/yönetici olacak kullanıcı adı (opsiyonel)
+## Render deployment
 
-Neon bağlantısı SSL üzerinden kullanılır. İlk açılışta `pixel_world_store` tablosu otomatik oluşturulur. Sohbet geçmişi `chat.json` anahtarıyla PostgreSQL'e yazılır; mesaj, veritabanı kaydı tamamlanmadan diğer oyunculara yayınlanmaz.
+- Build command: `npm install`
+- Start command: `npm start`
+- Root directory: empty
+- Environment variable: `DATABASE_URL` = the existing Neon connection string
+- Optional environment variable: `ADMIN_USERNAME` = desired moderator account username
+- Health check path: `/health`
 
-## Güncelleme notu
-Önceki sürümde kullanılan `pixel-token` yerel oturum anahtarı korunmuştur. Var olan hesaplar ve piksel kayıtları aynı PostgreSQL veritabanında kalır. `land.js` ve `public/land-data.js` aynı kara sınırlarını kullanır; sunucu son kararı verir.
+Keep the existing Neon project and the `pixel_world_store` table. The application reuses the existing JSON document keys (`state.json`, `accounts.json`, `sessions.json`, `reports.json`) and adds `chat.json` if it does not exist. Do not delete the Neon database or table when upgrading.
+
+## Upgrade note
+
+Upload the contents of this folder into the existing GitHub repository, preserving the `public/` folder. Do not create a new Render service and do not replace the existing `DATABASE_URL` value. Existing world pixels, accounts, and sessions stored in the existing Neon table are retained.
+
+## Map data
+
+The coastline and inland-water polygons are derived from GSHHG-compatible Basemap geography data, simplified for browser delivery. This is a geographic canvas, not a political-boundary map. Small islands and extremely narrow coastal features may be generalized at this scale.

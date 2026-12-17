@@ -1,11 +1,12 @@
 {
   "name": "pixelbaykal",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "private": true,
-  "description": "PixelBaykal: kalıcı veritabanlı küresel ortak piksel haritası",
+  "description": "PixelBaykal: kalıcı sohbetli, gerçek dünya haritalı ortak piksel tuvali",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "check": "node --check server.js && node --check public/app.js && node --check public/land-data.js"
   },
   "engines": {
     "node": ">=18"

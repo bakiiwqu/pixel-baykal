@@ -26,8 +26,11 @@ let account = null;
 let authMode = 'login';
 let chatOpen = false;
 let chatUnread = 0;
-let cooldownUntil = 0;
-let cooldownTimer = null;
+let energy = 1000;
+let energyUpdatedAt = Date.now();
+let pencilMode = false;
+let lastPencilCell = '';
+let lastPencilSentAt = 0;
 let toastTimer = null;
 let viewTimer = null;
 let lastBounds = '';
@@ -196,12 +199,20 @@ function placeAt(screenX, screenY) {
     toast('Piksel koymak için önce giriş yap.');
     return;
   }
-  if (Date.now() < cooldownUntil) {
-    toast(`${Math.ceil((cooldownUntil - Date.now()) / 1000)} saniye bekle.`);
-    return;
-  }
+  const cell = `${point.x},${point.y}`;
+  if (cell === lastPencilCell && Date.now() - lastPencilSentAt < 70) return;
+  lastPencilCell = cell; lastPencilSentAt = Date.now();
   socket.emit('pixel:place', { x: point.x, y: point.y, color: selectedColor });
 }
+
+function updateEnergyUI() {
+  const current = Math.max(0, Math.min(1000, energy + Math.max(0, Date.now() - energyUpdatedAt) / 1000));
+  const value = document.getElementById('energyValue');
+  const fill = document.getElementById('energyFill');
+  if (value) value.textContent = `${current.toFixed(1).replace('.0','')} / 1000`;
+  if (fill) fill.style.width = `${current / 10}%`;
+}
+setInterval(updateEnergyUI, 200);
 
 function setAvatar(imageId, letterId, source, name) {
   const image = document.getElementById(imageId);
@@ -230,11 +241,17 @@ function setAccount(nextAccount) {
   account = nextAccount || null;
   isLoggedIn = Boolean(account);
   username = account?.username || '';
-  document.getElementById('playerNameLabel').textContent = username || 'Giriş yap';
+  document.getElementById('playerNameLabel').textContent = account?.nickname || username || 'Giriş yap';
+  energy = Number(account?.energy ?? 1000); energyUpdatedAt = Number(account?.energyUpdatedAt || Date.now()); updateEnergyUI();
   setAvatar('topAvatar', 'topAvatarLetter', account?.avatar, username);
-  document.getElementById('undoButton').disabled = !isLoggedIn;
-  document.getElementById('profileTitle').textContent = username || 'PixelBaykal';
-  document.getElementById('profileSubtitle').textContent = account ? 'PixelBaykal oyuncusu' : 'Dünyada kendi izini bırak.';
+  document.getElementById('profileTitle').textContent = account?.nickname || username || 'PixelBaykal';
+  document.getElementById('profileSubtitle').textContent = account?.bio || (account ? `@${username}` : 'Dünyada kendi izini bırak.');
+  const bannerNode = document.getElementById('profileBannerPreview');
+  if (bannerNode) { bannerNode.style.backgroundImage = account?.banner ? `url(\"${account.banner}\")` : ''; }
+  if (document.getElementById('nicknameInput')) document.getElementById('nicknameInput').value = account?.nickname || username;
+  if (document.getElementById('bioInput')) document.getElementById('bioInput').value = account?.bio || '';
+  document.getElementById('profileUsername').textContent = account ? `@${username}` : '';
+  document.getElementById('profileBannerPreview').style.backgroundImage = account?.banner ? `url(\"${account.banner}\")` : ''; 
   setAvatar('profileAvatarPreview', 'profileAvatarLetter', account?.avatar, username);
 
   const statsNode = document.getElementById('profileStats');
@@ -242,6 +259,7 @@ function setAccount(nextAccount) {
   if (account) {
     const pieces = [
       [Number(account.pixelsPlaced || 0).toLocaleString('tr-TR'), 'PİKSEL'],
+      [String(account.level || (Math.floor(Number(account.pixelsPlaced || 0) / 100) + 1)), 'SEVİYE'],
       [account.role === 'admin' ? 'ADMIN' : 'OYUNCU', 'ROL']
     ];
     for (const [value, caption] of pieces) {
@@ -255,6 +273,7 @@ function setAccount(nextAccount) {
   const actions = document.getElementById('profileActions');
   actions.replaceChildren();
   document.getElementById('avatarEdit').hidden = !account;
+  document.getElementById('profileEditor').hidden = !account;
   if (account) {
     if (account.role === 'admin') actions.append(makeActionButton('Moderasyon paneli', '', () => { location.href = '/admin.html'; }));
     actions.append(makeActionButton('Çıkış yap', 'danger', logout));
@@ -402,6 +421,31 @@ document.getElementById('avatarInput').addEventListener('change', async event =>
   } finally { event.target.value = ''; }
 });
 
+document.getElementById('bannerInput').addEventListener('change', async event => {
+  const file = event.target.files?.[0]; if (!file) return;
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) { toast('PNG, JPG veya WEBP seç.'); event.target.value=''; return; }
+  try {
+    const image = new Image(); const url = URL.createObjectURL(file);
+    await new Promise((resolve,reject)=>{ image.onload=resolve; image.onerror=reject; image.src=url; });
+    const preview = document.createElement('canvas'); preview.width=1200; preview.height=360;
+    const scale=Math.max(1200/image.naturalWidth,360/image.naturalHeight);
+    const w=image.naturalWidth*scale,h=image.naturalHeight*scale;
+    preview.getContext('2d').drawImage(image,(1200-w)/2,(360-h)/2,w,h); URL.revokeObjectURL(url);
+    const banner=preview.toDataURL('image/webp',0.72);
+    const data=await apiJson('/api/profile',{method:'PUT',headers:{'Content-Type':'application/json',Authorization:`Bearer ${savedToken}`},body:JSON.stringify({nickname:account?.nickname||username,bio:account?.bio||'',banner})});
+    setAccount(data.account); toast('Profil bannerı güncellendi!');
+  } catch(error){ toast(error.message); } finally { event.target.value=''; }
+});
+document.getElementById('profileEditor').addEventListener('submit', async event => {
+  event.preventDefault(); if (!isLoggedIn) return;
+  const nickname=document.getElementById('nicknameInput').value.trim();
+  const bio=document.getElementById('bioInput').value.trim();
+  try {
+    const data=await apiJson('/api/profile',{method:'PUT',headers:{'Content-Type':'application/json',Authorization:`Bearer ${savedToken}`},body:JSON.stringify({nickname,bio,banner:account?.banner||''})});
+    setAccount(data.account); toast('Profilin güncellendi!');
+  } catch(error){ toast(error.message); }
+});
+
 function togglePanel(id) {
   const element = document.getElementById(id);
   const shouldOpen = !element.classList.contains('open');
@@ -420,6 +464,7 @@ function togglePanel(id) {
 document.getElementById('paletteToggle').addEventListener('click', () => togglePanel('palettePanel'));
 document.getElementById('chatToggle').addEventListener('click', () => togglePanel('chatPanel'));
 document.getElementById('leaderToggle').addEventListener('click', () => togglePanel('leaderPanel'));
+document.getElementById('pencilToggle').addEventListener('click', () => { pencilMode = !pencilMode; document.getElementById('pencilToggle').classList.toggle('active', pencilMode); document.getElementById('mapHint').textContent = pencilMode ? 'Kalem açık · Sürükleyerek çiz' : 'Renk seç · Karaya dokun'; toast(pencilMode ? 'Kalem modu açıldı' : 'Kalem modu kapatıldı'); });
 document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => {
   document.getElementById(button.dataset.close).classList.remove('open');
   if (button.dataset.close === 'chatPanel') { chatOpen = false; document.getElementById('chatToggle').classList.remove('active'); }
@@ -503,6 +548,7 @@ canvas.addEventListener('pointerdown', event => {
   if (pointerMap.size === 1) {
     panState = { id: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY, moved: false };
     pinchState = null;
+    if (pencilMode) { const r=canvas.getBoundingClientRect(); placeAt(event.clientX-r.left,event.clientY-r.top); }
   } else if (pointerMap.size === 2) {
     const points = [...pointerMap.values()];
     const rect = canvas.getBoundingClientRect();
@@ -530,6 +576,7 @@ canvas.addEventListener('pointermove', event => {
     return;
   }
   if (!panState || panState.id !== event.pointerId) return;
+  if (pencilMode) { const r=canvas.getBoundingClientRect(); if (Math.abs(event.clientX-panState.lastX)+Math.abs(event.clientY-panState.lastY)>3) placeAt(event.clientX-r.left,event.clientY-r.top); panState.lastX=event.clientX; panState.lastY=event.clientY; return; }
   const dx = event.clientX - panState.lastX;
   const dy = event.clientY - panState.lastY;
   if (Math.abs(event.clientX - panState.startX) + Math.abs(event.clientY - panState.startY) > 5) panState.moved = true;
@@ -546,7 +593,7 @@ canvas.addEventListener('pointerup', event => {
   const wasTap = pointerMap.size === 1 && panState && panState.id === event.pointerId && !panState.moved;
   const rect = canvas.getBoundingClientRect();
   pointerMap.delete(event.pointerId);
-  if (wasTap) placeAt(event.clientX - rect.left, event.clientY - rect.top);
+  if (wasTap && !pencilMode) placeAt(event.clientX - rect.left, event.clientY - rect.top);
   if (pointerMap.size === 1) {
     const [id, point] = [...pointerMap.entries()][0];
     panState = { id, startX: point.x, startY: point.y, lastX: point.x, lastY: point.y, moved: true };
@@ -572,10 +619,6 @@ document.getElementById('centerMap').addEventListener('click', () => {
   camera = { x: WORLD_SIZE / 2, y: WORLD_SIZE / 2, zoom: Math.min(canvas.clientWidth / WORLD_SIZE, canvas.clientHeight / WORLD_SIZE) * 0.96 };
   lastBounds = ''; draw(); requestViewport();
 });
-document.getElementById('undoButton').addEventListener('click', () => {
-  if (!isLoggedIn) { openAuth(); return; }
-  socket.emit('pixel:undo');
-});
 
 document.querySelectorAll('.modal-close').forEach(button => button.addEventListener('click', () => closeModal(button.closest('.modal').id)));
 document.querySelectorAll('.modal').forEach(modal => modal.addEventListener('click', event => { if (event.target === modal) closeModal(modal.id); }));
@@ -589,20 +632,10 @@ socket.on('viewport:data', data => { (data.pixels || []).forEach(addPixel); draw
 socket.on('pixel:placed', pixel => { addPixel(pixel); draw(); });
 socket.on('pixel:removed', point => { pixels.delete(`${point.x},${point.y}`); draw(); });
 socket.on('pixel:accepted', data => {
-  cooldownUntil = Number(data.nextAt || Date.now() + 3000);
-  clearInterval(cooldownTimer);
-  const hint = document.getElementById('mapHint');
-  cooldownTimer = setInterval(() => {
-    if (Date.now() >= cooldownUntil) {
-      clearInterval(cooldownTimer);
-      hint.textContent = 'Renk seç · Karaya dokun · Pikselin dünyada!';
-    } else {
-      hint.textContent = `Yeni piksel için ${Math.ceil((cooldownUntil - Date.now()) / 1000)} sn`;
-    }
-  }, 120);
-  toast('Piksel dünyaya eklendi!');
+  energy = Number(data.energy ?? Math.max(0, energy - 0.5)); energyUpdatedAt = Number(data.energyUpdatedAt || Date.now()); updateEnergyUI();
 });
 socket.on('pixel:rejected', data => {
+  if (Number.isFinite(Number(data.energy))) { energy = Number(data.energy); energyUpdatedAt = Date.now(); updateEnergyUI(); }
   if (data.reason === 'auth') openAuth();
   toast(data.message || 'Piksel yerleştirilemedi.');
 });
@@ -621,6 +654,7 @@ socket.on('chat:history', list => {
 socket.on('chat:message', addChatMessage);
 socket.on('chat:error', data => toast(data.message || 'Mesaj gönderilemedi.'));
 socket.on('auth:ready', setAccount);
+socket.on('energy:update', data => { energy = Number(data.energy || 0); energyUpdatedAt = Number(data.energyUpdatedAt || Date.now()); updateEnergyUI(); });
 socket.on('report:received', () => toast('Bildirim moderasyon kuyruğuna gönderildi.'));
 socket.on('action:error', data => toast(data.message || 'İşlem tamamlanamadı.'));
 socket.on('storage:status', data => {
@@ -653,8 +687,5 @@ window.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     document.querySelectorAll('.floating-panel.open').forEach(panel => panel.classList.remove('open'));
     document.querySelectorAll('.modal').forEach(modal => modal.classList.add('hidden'));
-  }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && isLoggedIn) {
-    event.preventDefault(); socket.emit('pixel:undo');
   }
 });

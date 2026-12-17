@@ -36,3 +36,15 @@ Upload the contents of this folder into the existing GitHub repository, preservi
 ## Map data
 
 The coastline and inland-water polygons are derived from GSHHG-compatible Basemap geography data, simplified for browser delivery. This is a geographic canvas, not a political-boundary map. Small islands and extremely narrow coastal features may be generalized at this scale.
+
+
+## PixelBaykal 6.0
+
+- Oyuncu enerjisi: 1000 maksimum, saniyede +1, her pikselde -0.5. Enerji sunucu tarafında hesaplanır ve hesap kaydında saklanır.
+- Kalem modu: dokunup sürükleyerek kara üzerinde çizim.
+- Geri alma özelliği kaldırıldı.
+- Profil: avatar, banner, takma ad ve 160 karakter açıklama.
+- Hesaplar, oturumlar, pikseller ve sohbet `DATABASE_URL` tanımlıysa Neon PostgreSQL'de saklanır.
+
+### Kalıcı hesaplar için önemli
+Render servisinin Environment Variables bölümünde `DATABASE_URL` mutlaka Neon PostgreSQL bağlantı adresi olmalıdır. Bu değişken yoksa uygulama yerel dosya deposuna düşer; Render'ın geçici diskinde tutulan hesaplar yeniden dağıtımda kaybolabilir. Var olan `DATABASE_URL` değerini güncelleme sırasında değiştirmeyin ve Neon'daki `pixel_world_store` tablosunu silmeyin.

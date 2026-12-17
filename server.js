@@ -21,7 +21,9 @@ const io = new Server(server, {
 const PORT = Number(process.env.PORT || 3000);
 const WORLD_SIZE = 65536;
 const CHUNK_SIZE = 64;
-const COOLDOWN_MS = 3000;
+const ENERGY_MAX = 1000;
+const ENERGY_COST = 0.5;
+const ENERGY_REGEN_PER_SECOND = 1;
 const CHAT_COOLDOWN_MS = 1200;
 const MAX_CHAT_LENGTH = 180;
 const MAX_CHAT_HISTORY = 150;
@@ -168,12 +170,23 @@ function isAdmin(account) {
   const adminName = String(process.env.ADMIN_USERNAME || '').trim().toLowerCase();
   return Boolean(adminName && account && account.usernameLower === adminName);
 }
+function currentEnergy(account, now = Date.now()) {
+  const stored = Math.max(0, Math.min(ENERGY_MAX, Number(account.energy ?? ENERGY_MAX)));
+  const updated = Number(account.energyUpdatedAt || now);
+  return Math.min(ENERGY_MAX, stored + Math.max(0, now - updated) / 1000 * ENERGY_REGEN_PER_SECOND);
+}
 function publicAccount(account) {
   return {
     id: account.id,
     username: account.username,
     pixelsPlaced: Number(account.pixelsPlaced || 0),
+    level: Math.floor(Number(account.pixelsPlaced || 0) / 100) + 1,
     avatar: account.avatar || null,
+    banner: account.banner || null,
+    bio: account.bio || '',
+    nickname: account.nickname || account.username,
+    energy: currentEnergy(account),
+    energyUpdatedAt: Number(account.energyUpdatedAt || Date.now()),
     role: isAdmin(account) ? 'admin' : (account.role || 'player')
   };
 }
@@ -193,7 +206,12 @@ function makeAccount(username, password) {
     createdAt: Date.now(),
     pixelsPlaced: 0,
     role: 'player',
-    avatar: null
+    avatar: null,
+    banner: null,
+    bio: '',
+    nickname: username,
+    energy: ENERGY_MAX,
+    energyUpdatedAt: Date.now()
   };
 }
 function makeSession(account) {
@@ -203,7 +221,7 @@ function makeSession(account) {
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '350kb', strict: true }));
+app.use(express.json({ limit: '700kb', strict: true }));
 app.use(express.static(path.join(__dirname, 'public'), {
   etag: true,
   setHeaders(response, filePath) {
@@ -253,6 +271,7 @@ app.get('/health', (_req, res) => {
     ok: true,
     service: 'PixelBaykal',
     storage: USE_DATABASE ? (dbReady ? 'postgres-ready' : 'postgres-connecting') : 'local-file',
+    persistentAccounts: USE_DATABASE,
     onlinePlayers: io.engine.clientsCount,
     totalPixels,
     ...(storageLastError ? { storageNote: 'Veritabanı geçici olarak yeniden bağlanıyor.' } : {})
@@ -309,8 +328,43 @@ app.put('/api/profile/avatar', requireAccount, asyncRoute((req, res) => withMuta
   await writeDocuments({ 'accounts.json': nextAccounts });
   accounts = nextAccounts;
   req.account = nextAccount;
+  socketAccountRefresh(nextAccount);
   return res.json({ ok: true, account: publicAccount(nextAccount) });
 })));
+
+app.put('/api/profile', requireAccount, asyncRoute((req, res) => withMutation(async () => {
+  const nickname = String(req.body?.nickname ?? req.account.nickname ?? req.account.username).trim();
+  const bio = String(req.body?.bio ?? req.account.bio ?? '').trim();
+  const banner = String(req.body?.banner ?? req.account.banner ?? '');
+  if (nickname.length < 2 || nickname.length > 20) return res.status(400).json({ ok: false, error: 'Takma ad 2-20 karakter olmalı.' });
+  if (bio.length > 160) return res.status(400).json({ ok: false, error: 'Açıklama en fazla 160 karakter olabilir.' });
+  if (banner && (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(banner) || banner.length > 420000)) {
+    return res.status(400).json({ ok: false, error: 'Banner geçersiz veya çok büyük. Daha küçük bir görsel seç.' });
+  }
+  const nextAccount = { ...req.account, nickname, bio, banner: banner || null };
+  const previousDisplayName = req.account.nickname || req.account.username;
+  const nextStats = { ...stats };
+  if (previousDisplayName !== nickname && Number(nextStats[previousDisplayName] || 0) > 0) {
+    nextStats[nickname] = Number(nextStats[nickname] || 0) + Number(nextStats[previousDisplayName] || 0);
+    delete nextStats[previousDisplayName];
+  }
+  const nextAccounts = { ...accounts, [nextAccount.id]: nextAccount };
+  await writeDocuments({ 'accounts.json': nextAccounts, 'state.json': { pixels, stats: nextStats, history } });
+  accounts = nextAccounts;
+  stats = nextStats;
+  req.account = nextAccount;
+  socketAccountRefresh(nextAccount);
+  return res.json({ ok: true, account: publicAccount(nextAccount) });
+})));
+
+function socketAccountRefresh(account) {
+  for (const [id, socketId] of onlineAccounts) {
+    if (id === account.id) {
+      const target = io.sockets.sockets.get(socketId);
+      if (target) { target.data.account = account; target.data.username = account.nickname || account.username; target.emit('auth:ready', publicAccount(account)); }
+    }
+  }
+}
 
 app.get('/api/profile/:username', (req, res) => {
   const target = String(req.params.username || '').toLowerCase();
@@ -318,6 +372,9 @@ app.get('/api/profile/:username', (req, res) => {
   if (!account) return res.status(404).json({ ok: false, error: 'Oyuncu bulunamadı.' });
   return res.json({ ok: true, profile: {
     username: account.username,
+    nickname: account.nickname || account.username,
+    bio: account.bio || '',
+    banner: account.banner || null,
     avatar: account.avatar || null,
     pixelsPlaced: Number(account.pixelsPlaced || 0),
     createdAt: account.createdAt
@@ -391,7 +448,7 @@ function worldOverview() {
   return list.length > MAX_OVERVIEW_PIXELS ? list.slice(-MAX_OVERVIEW_PIXELS) : list;
 }
 function sendInitialWorld(socket) {
-  socket.emit('world:init', { worldSize: WORLD_SIZE, chunkSize: CHUNK_SIZE, cooldown: COOLDOWN_MS, totalPixels });
+  socket.emit('world:init', { worldSize: WORLD_SIZE, chunkSize: CHUNK_SIZE, energyMax: ENERGY_MAX, energyCost: ENERGY_COST, energyRegen: ENERGY_REGEN_PER_SECOND, totalPixels });
   socket.emit('world:overview', worldOverview());
   socket.emit('chat:history', chatMessages.slice(-MAX_CHAT_HISTORY));
   emitStats();
@@ -400,7 +457,7 @@ function attachSocketAccount(socket) {
   const token = socket.handshake.auth && socket.handshake.auth.token;
   const account = accountFromToken(token);
   socket.data.account = account;
-  socket.data.username = account ? account.username : 'Misafir';
+  socket.data.username = account ? (account.nickname || account.username) : 'Misafir';
   if (account) {
     onlineAccounts.set(account.id, socket.id);
     socket.emit('auth:ready', publicAccount(account));
@@ -414,7 +471,7 @@ io.use((socket, next) => {
 
 io.on('connection', socket => {
   attachSocketAccount(socket);
-  socket.data.lastPixelAt = 0;
+  socket.data.lastPaintAt = 0;
   socket.data.lastChatAt = 0;
   socket.data.lastViewportAt = 0;
   socket.emit('storage:status', { ready: !USE_DATABASE || dbReady });
@@ -454,24 +511,30 @@ io.on('connection', socket => {
       const account = socket.data.account;
       if (!account) return socket.emit('pixel:rejected', { reason: 'auth', message: 'Piksel koymak için giriş yapmalısın.' });
       const now = Date.now();
-      const wait = COOLDOWN_MS - (now - socket.data.lastPixelAt);
-      if (wait > 0) return socket.emit('pixel:rejected', { wait, message: `${Math.ceil(wait / 1000)} saniye bekle.` });
+      if (now - socket.data.lastPaintAt < 45) return;
+      socket.data.lastPaintAt = now;
       const x = clampInt(payload && payload.x, 0, WORLD_SIZE - 1);
       const y = clampInt(payload && payload.y, 0, WORLD_SIZE - 1);
       const color = String(payload && payload.color || '').toLowerCase();
       if (x === null || y === null || !/^#[0-9a-f]{6}$/.test(color)) return;
       if (!isLandWorld(x, y, WORLD_SIZE)) return socket.emit('pixel:rejected', { reason: 'water', message: 'Burası su alanı. Yalnızca karaya piksel koyabilirsin.' });
 
+      const energyBefore = currentEnergy(account, now);
+      if (energyBefore < ENERGY_COST) return socket.emit('pixel:rejected', { reason: 'energy', message: 'Enerjin yetersiz. Yenilenmesini bekle.' , energy: energyBefore });
+      const oldEnergy = Number(account.energy ?? ENERGY_MAX);
+      const oldEnergyUpdatedAt = Number(account.energyUpdatedAt || now);
+      account.energy = Math.max(0, energyBefore - ENERGY_COST);
+      account.energyUpdatedAt = now;
       const key = `${x},${y}`;
       const previous = pixels[key] || null;
-      const oldStats = stats[account.username] || 0;
+      const statName = account.nickname || account.username;
+      const oldStats = stats[statName] || 0;
       const oldPlaced = Number(account.pixelsPlaced || 0);
-      const pixel = { x, y, color, by: account.username, accountId: account.id, at: now };
-      pushHistory(key, previous, pixel);
+      const pixel = { x, y, color, by: account.nickname || account.username, accountId: account.id, at: now };
       pixels[key] = pixel;
       updateChunkPixel(x, y, pixel);
       if (!previous) totalPixels++;
-      stats[account.username] = oldStats + 1;
+      stats[statName] = oldStats + 1;
       account.pixelsPlaced = oldPlaced + 1;
       accounts[account.id] = account;
 
@@ -481,53 +544,19 @@ io.on('connection', socket => {
         if (previous) pixels[key] = previous; else delete pixels[key];
         updateChunkPixel(x, y, previous);
         if (!previous) totalPixels = Math.max(0, totalPixels - 1);
-        if (oldStats) stats[account.username] = oldStats; else delete stats[account.username];
+        if (oldStats) stats[statName] = oldStats; else delete stats[statName];
         account.pixelsPlaced = oldPlaced;
-        if (history[key]) { history[key].pop(); if (!history[key].length) delete history[key]; }
+        account.energy = oldEnergy;
+        account.energyUpdatedAt = oldEnergyUpdatedAt;
         return socket.emit('pixel:rejected', { reason: 'storage', message: 'Piksel kaydedilemedi. Bağlantı düzelince tekrar dene.' });
       }
-      socket.data.lastPixelAt = now;
+      socket.data.account = account;
       emitPixel(pixel);
-      socket.emit('pixel:accepted', { nextAt: now + COOLDOWN_MS });
+      socket.emit('pixel:accepted', { energy: account.energy, energyUpdatedAt: account.energyUpdatedAt });
       emitStats();
     } catch (error) {
       console.error('[pixel] placement failed:', error.message);
       socket.emit('pixel:rejected', { reason: 'server', message: 'Piksel yerleştirilemedi. Tekrar dene.' });
-    }
-  }));
-
-  socket.on('pixel:undo', async () => withMutation(async () => {
-    try {
-      const account = socket.data.account;
-      if (!account) return socket.emit('action:error', { message: 'Geri alma için giriş yapmalısın.' });
-      const candidates = Object.entries(history)
-        .filter(([key, items]) => items.length && pixels[key] && pixels[key].accountId === account.id)
-        .map(([key, items]) => ({ key, item: items[items.length - 1] }))
-        .sort((a, b) => (b.item.next.at || 0) - (a.item.next.at || 0));
-      const target = candidates[0];
-      if (!target) return socket.emit('action:error', { message: 'Geri alınabilecek son pikselin bulunamadı.' });
-      const [x, y] = target.key.split(',').map(Number);
-      const previous = target.item.previous;
-      const current = pixels[target.key];
-      history[target.key].pop();
-      if (!history[target.key].length) delete history[target.key];
-      if (previous) { pixels[target.key] = previous; updateChunkPixel(x, y, previous); }
-      else { delete pixels[target.key]; updateChunkPixel(x, y, null); totalPixels = Math.max(0, totalPixels - 1); }
-      try { await writeDocuments({ 'state.json': stateDocument() }); }
-      catch (error) {
-        pixels[target.key] = current;
-        updateChunkPixel(x, y, current);
-        if (!history[target.key]) history[target.key] = [];
-        history[target.key].push({ previous, next: current });
-        if (!previous) totalPixels++;
-        return socket.emit('action:error', { message: 'Geri alma kaydedilemedi. Tekrar dene.' });
-      }
-      if (previous) emitPixel(previous); else io.emit('pixel:removed', { x, y });
-      socket.emit('pixel:undo:done', { x, y });
-      emitStats();
-    } catch (error) {
-      console.error('[pixel] undo failed:', error.message);
-      socket.emit('action:error', { message: 'İşlem tamamlanamadı.' });
     }
   }));
 
@@ -565,7 +594,7 @@ io.on('connection', socket => {
       if (!message) return;
       socket.data.lastChatAt = now;
       const entry = {
-        id: crypto.randomUUID(), name: socket.data.username,
+        id: crypto.randomUUID(), name: socket.data.account.nickname || socket.data.account.username,
         accountId: socket.data.account.id, avatar: socket.data.account.avatar || null,
         message, time: now
       };
@@ -673,7 +702,8 @@ async function superviseDatabase() {
 server.keepAliveTimeout = 65000;
 server.headersTimeout = 66000;
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`[server] PixelBaykal 5.0 dinliyor: 0.0.0.0:${PORT}`);
+  console.log(`[server] PixelBaykal 6.0 dinliyor: 0.0.0.0:${PORT}`);
+  if (!USE_DATABASE) console.warn('[storage] UYARI: DATABASE_URL tanımlı değil. Render yeniden dağıtımlarında hesaplar kalıcı olmayabilir.');
   superviseDatabase().catch(error => console.error('[storage] Supervisor error:', error.message));
 });
 

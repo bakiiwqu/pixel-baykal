@@ -1,8 +1,8 @@
 {
   "name": "pixelbaykal",
-  "version": "5.0.0",
+  "version": "6.0.0",
   "private": true,
-  "description": "PixelBaykal: kalıcı sohbetli, gerçek dünya haritalı ortak piksel tuvali",
+  "description": "PixelBaykal: enerji sistemi, kalem modu ve gelişmiş oyuncu profilleriyle ortak piksel tuvali",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

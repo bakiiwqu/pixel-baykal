@@ -1,55 +1,660 @@
-const tokenKey='pixel-token';
-let savedToken=localStorage.getItem(tokenKey)||'';
-const socket=io({auth:{token:savedToken}});
-const canvas=document.getElementById('world'),ctx=canvas.getContext('2d');
-const LAND=window.PIXELBAYKAL_LAND||[];
-const W=65536,H=65536;
-const COLORS=['#ffffff','#e5e7e5','#aeb8b5','#596967','#222b2c','#ffb5c8','#f05a65','#d92332','#ff9e36','#e7c54a','#f5ec8c','#8fcb4a','#3eaa68','#087d61','#20b7b4','#53d0dc','#4e9bd0','#2872b9','#3856b7','#7667c9','#a78bd2','#d9a4d7','#f1c1a7','#a77957','#704c3c','#b6d5a0','#75a9a0','#d7e8e4'];
-let selectedColor=COLORS[0],pixels=new Map(),camera={x:W/2,y:H/2,zoom:0},drag=null,lastBounds='',cooldownUntil=0,cooldownTimer=null,toastTimer=null;
-let isLoggedIn=false,username='',account=null,authMode='login',chatUnread=0,chatOpen=false;
-function toast(t){const e=document.getElementById('toast');e.textContent=t;e.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>e.classList.remove('show'),2300)}
-function resize(){const dpr=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(canvas.clientWidth*dpr);canvas.height=Math.round(canvas.clientHeight*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);if(!camera.zoom||camera.zoom===1){camera.zoom=Math.min(canvas.clientWidth/W,canvas.clientHeight/H)*.94;camera.x=W/2;camera.y=H/2}draw();requestViewport()}
-window.addEventListener('resize',resize);
-function worldToScreen(x,y){return{x:(x-camera.x)*camera.zoom+canvas.clientWidth/2,y:(y-camera.y)*camera.zoom+canvas.clientHeight/2}}
-function screenToWorld(x,y){return{x:Math.floor(camera.x+(x-canvas.clientWidth/2)/camera.zoom),y:Math.floor(camera.y+(y-canvas.clientHeight/2)/camera.zoom)}}
-function polygonContains(x,y,poly){let inside=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const [ax,ay]=poly[i],[bx,by]=poly[j];if(((ay>y)!==(by>y))&&x<(bx-ax)*(y-ay)/((by-ay)||1e-9)+ax)inside=!inside}return inside}
-function isLand(x,y){const lon=x/W*360-180,lat=85-((y-H*.25)/(H*.5))*170;return LAND.some(p=>polygonContains(lon,lat,p))}
-function projectPoly(poly){return poly.map(([lon,lat])=>[W*(lon+180)/360,H*.25+(H*.5)*(85-lat)/170])}
-function draw(){const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;ctx.clearRect(0,0,w,h);ctx.fillStyle='#a7e7e2';ctx.fillRect(0,0,w,h);
- // Subtle ocean texture lines
- ctx.save();ctx.globalAlpha=.12;ctx.strokeStyle='#ffffff';ctx.lineWidth=1;for(let i=0;i<8;i++){const y=h*.15+i*h*.1;ctx.beginPath();ctx.moveTo(0,y);ctx.bezierCurveTo(w*.3,y-9,w*.7,y+9,w,y);ctx.stroke()}ctx.restore();
- for(const poly of LAND){const pts=projectPoly(poly);ctx.beginPath();pts.forEach(([x,y],i)=>{const s=worldToScreen(x,y);i?ctx.lineTo(s.x,s.y):ctx.moveTo(s.x,s.y)});ctx.closePath();ctx.fillStyle='#f7f8f3';ctx.fill();ctx.strokeStyle='#8bcac4';ctx.lineWidth=Math.max(.65,1.2*camera.zoom);ctx.stroke()}
- // Draw pixels, always clipped to the visible map window
- const b=visibleBounds();for(const p of pixels.values()){if(p.x<b.minX||p.x>b.maxX||p.y<b.minY||p.y>b.maxY)continue;const s=worldToScreen(p.x,p.y);ctx.fillStyle=p.color;const z=Math.max(1,camera.zoom);ctx.fillRect(Math.floor(s.x),Math.floor(s.y),Math.ceil(z),Math.ceil(z))}
- const c=screenToWorld(w/2,h/2),lon=(c.x/W*360-180),lat=(85-c.y/H*170);document.getElementById('coordinates').textContent=`${lat.toFixed(1)}°, ${lon.toFixed(1)}°`;
+'use strict';
+
+const tokenKey = 'pixel-token';
+let savedToken = localStorage.getItem(tokenKey) || '';
+const socket = io({ auth: { token: savedToken }, reconnection: true, reconnectionAttempts: Infinity, reconnectionDelay: 1200, reconnectionDelayMax: 10000 });
+const canvas = document.getElementById('world');
+const ctx = canvas.getContext('2d', { alpha: false });
+const WORLD_SIZE = 65536;
+const LAND = window.PIXELBAYKAL_LAND || [];
+const LAKES = window.PIXELBAYKAL_LAKES || [];
+const isLandWorld = window.PIXELBAYKAL_IS_LAND;
+const COLORS = [
+  '#FFFFFF','#E4E4E4','#888888','#222222','#FFA7D1','#E50000',
+  '#E59500','#A06A42','#E5D900','#94E044','#02BE01','#00D3DD',
+  '#0083C7','#0000EA','#CF6EE4','#820080','#FFB6A2','#FF6B6B',
+  '#B84A00','#7A3E1D','#B8E986','#00A86B','#65D9E8','#5B9BD5',
+  '#6A5ACD','#C8A2C8','#F4C2C2','#F5F5DC','#708090','#111827'
+];
+
+let selectedColor = COLORS[0];
+let pixels = new Map();
+let camera = { x: WORLD_SIZE / 2, y: WORLD_SIZE / 2, zoom: 0 };
+let isLoggedIn = false;
+let username = '';
+let account = null;
+let authMode = 'login';
+let chatOpen = false;
+let chatUnread = 0;
+let cooldownUntil = 0;
+let cooldownTimer = null;
+let toastTimer = null;
+let viewTimer = null;
+let lastBounds = '';
+let pointerMap = new Map();
+let panState = null;
+let pinchState = null;
+let lastConnectionToast = 0;
+let restoreTimer = null;
+let restoring = false;
+
+function toast(message) {
+  const element = document.getElementById('toast');
+  element.textContent = message;
+  element.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => element.classList.remove('show'), 2600);
 }
-function visibleBounds(){return{minX:Math.max(0,Math.floor(camera.x-canvas.clientWidth/camera.zoom/2)-30),minY:Math.max(0,Math.floor(camera.y-canvas.clientHeight/camera.zoom/2)-30),maxX:Math.min(W-1,Math.ceil(camera.x+canvas.clientWidth/camera.zoom/2)+30),maxY:Math.min(H-1,Math.ceil(camera.y+canvas.clientHeight/camera.zoom/2)+30)}}
-let viewTimer;function requestViewport(){clearTimeout(viewTimer);viewTimer=setTimeout(()=>{if(!socket.connected||camera.zoom<.08)return;const b=visibleBounds(),key=[Math.floor(b.minX/64),Math.floor(b.minY/64),Math.floor(b.maxX/64),Math.floor(b.maxY/64)].join(':');if(key===lastBounds)return;lastBounds=key;socket.emit('viewport:request',b)},160)}
-function setZoom(next,sx=canvas.clientWidth/2,sy=canvas.clientHeight/2){const before=screenToWorld(sx,sy);camera.zoom=Math.max(.003,Math.min(8,next));const after=screenToWorld(sx,sy);camera.x+=before.x-after.x;camera.y+=before.y-after.y;camera.x=Math.max(0,Math.min(W,camera.x));camera.y=Math.max(0,Math.min(H,camera.y));draw();requestViewport()}
-function addPixel(p){pixels.set(`${p.x},${p.y}`,p)}
-function placeAt(sx,sy){const p=screenToWorld(sx,sy);if(p.x<0||p.x>=W||p.y<0||p.y>=H)return;if(!isLand(p.x,p.y)){toast('Burası su alanı. Sadece karaya piksel koyabilirsin.');return}if(!isLoggedIn){openAuth();toast('Piksel koymak için giriş yapmalısın.');return}if(Date.now()<cooldownUntil){toast(`${Math.ceil((cooldownUntil-Date.now())/1000)} saniye bekle.`);return}socket.emit('pixel:place',{x:p.x,y:p.y,color:selectedColor})}
-function setAvatar(imgId,letterId,src,name){const img=document.getElementById(imgId),letter=document.getElementById(letterId);if(src){img.src=src;img.hidden=false;letter.hidden=true}else{img.hidden=true;letter.hidden=false;letter.textContent=(name||'?').charAt(0).toUpperCase()}}
-function setAccount(a){account=a||null;isLoggedIn=!!a;username=a?.username||'';document.getElementById('playerNameLabel').textContent=username||'Giriş yap';setAvatar('topAvatar','topAvatarLetter',a?.avatar,username);if(a){document.getElementById('profileTitle').textContent=username;document.getElementById('profileSubtitle').textContent='PixelBaykal oyuncusu';document.getElementById('profileStats').innerHTML=`<div><strong>${Number(a.pixelsPlaced||0).toLocaleString('tr-TR')}</strong><small>YERLEŞTİRİLEN</small></div><div><strong>${a.role==='admin'?'ADMIN':'PLAYER'}</strong><small>ROL</small></div>`;setAvatar('profileAvatarPreview','profileAvatarLetter',a.avatar,username);document.getElementById('profileActions').innerHTML='<button id="logoutButton" class="danger">Çıkış yap</button>';document.getElementById('logoutButton').onclick=logout}else{document.getElementById('profileTitle').textContent='PixelBaykal';document.getElementById('profileSubtitle').textContent='Dünyada kendi izini bırak.';document.getElementById('profileStats').innerHTML='';document.getElementById('profileActions').innerHTML='<button id="profileLoginButton">Giriş yap / Hesap oluştur</button>';document.getElementById('profileLoginButton').onclick=()=>{closeModal('profileModal');openAuth()}}}
-function openAuth(){document.getElementById('authModal').classList.remove('hidden')}
-function closeModal(id){document.getElementById(id).classList.add('hidden')}
-function setAuthMode(mode){authMode=mode;document.getElementById('loginTab').classList.toggle('active',mode==='login');document.getElementById('registerTab').classList.toggle('active',mode==='register');document.getElementById('authSubmit').innerHTML=(mode==='login'?'Giriş yap':'Hesap oluştur')+' <span>→</span>';document.getElementById('passwordInput').autocomplete=mode==='login'?'current-password':'new-password';document.getElementById('authError').textContent=''}
-document.getElementById('loginTab').onclick=()=>setAuthMode('login');document.getElementById('registerTab').onclick=()=>setAuthMode('register');
-document.getElementById('authForm').addEventListener('submit',async e=>{e.preventDefault();const name=document.getElementById('nameInput').value.trim(),password=document.getElementById('passwordInput').value,err=document.getElementById('authError'),btn=document.getElementById('authSubmit');err.textContent='';btn.disabled=true;try{const r=await fetch(authMode==='login'?'/api/login':'/api/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:name,password})});const d=await r.json();if(!r.ok)throw Error(d.error||'Giriş başarısız');savedToken=d.token;localStorage.setItem(tokenKey,savedToken);setAccount(d.account);socket.auth={token:savedToken};socket.disconnect();socket.connect();document.getElementById('passwordInput').value='';closeModal('authModal');toast(authMode==='login'?'Tekrar hoş geldin!':'Hesabın hazır!') }catch(x){err.textContent=x.message}finally{btn.disabled=false}});
-async function logout(){try{await fetch('/api/logout',{method:'POST',headers:{Authorization:`Bearer ${savedToken}`}})}catch{}localStorage.removeItem(tokenKey);savedToken='';setAccount(null);socket.auth={token:''};socket.disconnect();socket.connect();closeModal('profileModal');toast('Çıkış yapıldı.')}
-document.getElementById('profileButton').onclick=()=>{document.getElementById('profileModal').classList.remove('hidden')};
-document.getElementById('avatarInput').addEventListener('change',async e=>{const file=e.target.files?.[0];if(!file)return;if(!isLoggedIn){openAuth();return}if(!/^image\/(png|jpeg|webp)$/.test(file.type)){toast('PNG, JPG veya WEBP seç.');return}try{const img=new Image(),url=URL.createObjectURL(file);await new Promise((ok,no)=>{img.onload=ok;img.onerror=no;img.src=url});const c=document.createElement('canvas');c.width=256;c.height=256;const g=c.getContext('2d');g.drawImage(img,0,0,256,256);URL.revokeObjectURL(url);const avatar=c.toDataURL('image/webp',.78);const r=await fetch('/api/profile/avatar',{method:'PUT',headers:{'Content-Type':'application/json',Authorization:`Bearer ${savedToken}`},body:JSON.stringify({avatar})});const d=await r.json();if(!r.ok)throw Error(d.error);setAccount(d.account);toast('Profil fotoğrafı güncellendi!')}catch(x){toast(x.message||'Fotoğraf yüklenemedi.')}e.target.value=''});
-function togglePanel(id){const el=document.getElementById(id);el.classList.toggle('open');if(id==='chatPanel'){chatOpen=el.classList.contains('open');if(chatOpen){chatUnread=0;document.getElementById('chatUnread').hidden=true;document.getElementById('chatInput').focus()}}}
-document.getElementById('chatToggle').onclick=()=>togglePanel('chatPanel');document.getElementById('leaderToggle').onclick=()=>togglePanel('leaderPanel');document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>document.getElementById(b.dataset.close).classList.remove('open'));document.querySelectorAll('.modal-close').forEach(b=>b.onclick=()=>closeModal(b.dataset.close));
-function addChat(m){const box=document.getElementById('chatMessages'),line=document.createElement('div');line.className='chat-line';const avatar=m.avatar?document.createElement('img'):document.createElement('span');avatar.className='chat-avatar';if(m.avatar){avatar.src=m.avatar;avatar.alt=''}else avatar.textContent=(m.name||'?').charAt(0).toUpperCase();const body=document.createElement('div');body.className='chat-body';const meta=document.createElement('div');meta.className='chat-meta';const name=document.createElement('strong');name.textContent=m.name||'Oyuncu';const time=document.createElement('time');time.textContent=new Date(m.time||Date.now()).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'});meta.append(name,time);const p=document.createElement('p');p.textContent=m.message;body.append(meta,p);line.append(avatar,body);box.append(line);while(box.children.length>250)box.removeChild(box.firstChild);box.scrollTop=box.scrollHeight;if(!chatOpen){chatUnread++;const badge=document.getElementById('chatUnread');badge.hidden=false}}
-document.getElementById('chatForm').addEventListener('submit',e=>{e.preventDefault();const i=document.getElementById('chatInput'),m=i.value.trim();if(!m)return;if(!isLoggedIn){openAuth();toast('Sohbet için giriş yapmalısın.');return}socket.emit('chat:send',m);i.value=''});
-function updateLeaderboard(list){const el=document.getElementById('leaderboard');el.replaceChildren();if(!list?.length){el.textContent='Henüz lider yok. İlk pikseli sen koy!';return}list.forEach((p,i)=>{const row=document.createElement('div');row.className='leader-row';row.innerHTML=`<span class="leader-rank">${String(i+1).padStart(2,'0')}</span><span class="leader-name"></span><span class="leader-score"></span>`;row.querySelector('.leader-name').textContent=p.name;row.querySelector('.leader-score').textContent=`${p.count} px`;el.append(row)})}
-COLORS.forEach(color=>{const b=document.createElement('button');b.className='swatch'+(color===selectedColor?' selected':'');b.style.background=color;b.title=color;b.setAttribute('aria-label',color);b.onclick=()=>{selectedColor=color;document.querySelectorAll('.swatch').forEach(x=>x.classList.toggle('selected',x===b));document.getElementById('selectedColor').style.background=color};document.getElementById('palette').append(b)});document.getElementById('selectedColor').style.background=selectedColor;
-canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,moved:false}});
-canvas.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.lastX,dy=e.clientY-drag.lastY;if(Math.abs(e.clientX-drag.x)+Math.abs(e.clientY-drag.y)>5)drag.moved=true;if(drag.moved){camera.x-=dx/camera.zoom;camera.y-=dy/camera.zoom;camera.x=Math.max(0,Math.min(W,camera.x));camera.y=Math.max(0,Math.min(H,camera.y));draw();requestViewport()}drag.lastX=e.clientX;drag.lastY=e.clientY});
-canvas.addEventListener('pointerup',e=>{if(!drag)return;const r=canvas.getBoundingClientRect();if(!drag.moved)placeAt(e.clientX-r.left,e.clientY-r.top);drag=null});canvas.addEventListener('pointercancel',()=>drag=null);
-canvas.addEventListener('wheel',e=>{e.preventDefault();const r=canvas.getBoundingClientRect();setZoom(camera.zoom*(e.deltaY<0?1.22:.82),e.clientX-r.left,e.clientY-r.top)},{passive:false});
-document.getElementById('zoomIn').onclick=()=>setZoom(camera.zoom*1.4);document.getElementById('zoomOut').onclick=()=>setZoom(camera.zoom/1.4);document.getElementById('centerMap').onclick=()=>{camera={x:W/2,y:H/2,zoom:Math.min(canvas.clientWidth/W,canvas.clientHeight/H)*.94};lastBounds='';draw();requestViewport()};
-socket.on('world:init',d=>{document.getElementById('pixelCount').textContent=(d.totalPixels||0).toLocaleString('tr-TR')});socket.on('world:overview',list=>{(list||[]).forEach(addPixel);draw()});socket.on('viewport:data',d=>{(d.pixels||[]).forEach(addPixel);draw()});socket.on('pixel:placed',p=>{addPixel(p);draw();document.getElementById('pixelCount').textContent=(pixels.size).toLocaleString('tr-TR')});socket.on('pixel:removed',p=>{pixels.delete(`${p.x},${p.y}`);draw()});socket.on('pixel:accepted',d=>{cooldownUntil=d.nextAt;clearInterval(cooldownTimer);cooldownTimer=setInterval(()=>{if(Date.now()>=cooldownUntil){clearInterval(cooldownTimer);document.getElementById('mapHint').textContent='Renk seç · Karaya dokun · Pikselin dünyada!'}else document.getElementById('mapHint').textContent=`Yeni piksel için ${Math.ceil((cooldownUntil-Date.now())/1000)} sn`;},120);toast('Piksel dünyaya eklendi!')});socket.on('pixel:rejected',d=>{if(d.reason==='auth')openAuth();toast(d.message||'Piksel yerleştirilemedi.')});socket.on('world:stats',s=>{document.getElementById('onlineCount').textContent=s.onlinePlayers||0;document.getElementById('pixelCount').textContent=(s.totalPixels||0).toLocaleString('tr-TR');updateLeaderboard(s.leaderboard)});socket.on('chat:history',list=>{document.getElementById('chatMessages').replaceChildren();(list||[]).forEach(addChat)});socket.on('chat:message',addChat);socket.on('chat:error',d=>toast(d.message));socket.on('auth:ready',setAccount);socket.on('connect',()=>{lastBounds='';requestViewport()});socket.on('connect_error',()=>toast('Sunucu bağlantısı yenileniyor...'));
-if(savedToken){fetch('/api/me',{headers:{Authorization:`Bearer ${savedToken}`}}).then(r=>r.ok?r.json():Promise.reject()).then(d=>setAccount(d.account)).catch(()=>{localStorage.removeItem(tokenKey);savedToken='';socket.auth={token:''};openAuth()})}
-window.addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.key==='+'||e.key==='=')setZoom(camera.zoom*1.2);if(e.key==='-')setZoom(camera.zoom/1.2);if(e.key==='Escape'){document.querySelectorAll('.side-panel.open').forEach(x=>x.classList.remove('open'));document.querySelectorAll('.modal').forEach(x=>x.classList.add('hidden'))}});
+
+function mapY(latitude) {
+  return WORLD_SIZE * 0.25 + (WORLD_SIZE * 0.5) * (85 - latitude) / 170;
+}
+
+function makeWorldPath(polygon) {
+  const ring = polygon[4];
+  const path = new Path2D();
+  let minX = WORLD_SIZE, minY = WORLD_SIZE, maxX = 0, maxY = 0;
+  ring.forEach(([longitude, latitude], index) => {
+    const x = (longitude + 180) / 360 * WORLD_SIZE;
+    const y = mapY(latitude);
+    if (index === 0) path.moveTo(x, y); else path.lineTo(x, y);
+    minX = Math.min(minX, x); minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+  });
+  path.closePath();
+  return { path, minX, minY, maxX, maxY };
+}
+const landPaths = LAND.map(makeWorldPath);
+const lakePaths = LAKES.map(makeWorldPath);
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (!width || !height) return;
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (!camera.zoom) {
+    camera.zoom = Math.min(width / WORLD_SIZE, height / WORLD_SIZE) * 0.96;
+    camera.x = WORLD_SIZE / 2;
+    camera.y = WORLD_SIZE / 2;
+  }
+  draw();
+  requestViewport();
+}
+window.addEventListener('resize', resize);
+
+function screenToWorld(screenX, screenY) {
+  return {
+    x: Math.floor(camera.x + (screenX - canvas.clientWidth / 2) / camera.zoom),
+    y: Math.floor(camera.y + (screenY - canvas.clientHeight / 2) / camera.zoom)
+  };
+}
+function worldToScreen(worldX, worldY) {
+  return {
+    x: (worldX - camera.x) * camera.zoom + canvas.clientWidth / 2,
+    y: (worldY - camera.y) * camera.zoom + canvas.clientHeight / 2
+  };
+}
+function visibleBounds() {
+  const margin = Math.max(50, Math.ceil(120 / camera.zoom));
+  return {
+    minX: Math.max(0, Math.floor(camera.x - canvas.clientWidth / camera.zoom / 2) - margin),
+    minY: Math.max(0, Math.floor(camera.y - canvas.clientHeight / camera.zoom / 2) - margin),
+    maxX: Math.min(WORLD_SIZE - 1, Math.ceil(camera.x + canvas.clientWidth / camera.zoom / 2) + margin),
+    maxY: Math.min(WORLD_SIZE - 1, Math.ceil(camera.y + canvas.clientHeight / camera.zoom / 2) + margin)
+  };
+}
+
+function draw() {
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (!width || !height || !camera.zoom) return;
+
+  ctx.fillStyle = '#9ce7e2';
+  ctx.fillRect(0, 0, width, height);
+
+  const bounds = visibleBounds();
+  const offsetX = width / 2 - camera.x * camera.zoom;
+  const offsetY = height / 2 - camera.y * camera.zoom;
+
+  ctx.save();
+  ctx.translate(offsetX, offsetY);
+  ctx.scale(camera.zoom, camera.zoom);
+
+  // GSHHS-derived world coastlines: only the actual land shapes are filled.
+  ctx.fillStyle = '#f7f8f3';
+  ctx.strokeStyle = '#72c8c2';
+  ctx.lineWidth = 0.85 / camera.zoom;
+  for (const item of landPaths) {
+    if (item.maxX < bounds.minX || item.minX > bounds.maxX || item.maxY < bounds.minY || item.minY > bounds.maxY) continue;
+    ctx.fill(item.path);
+    ctx.stroke(item.path);
+  }
+  // Lakes are painted back as water and are also excluded by the server land check.
+  ctx.fillStyle = '#9ce7e2';
+  ctx.strokeStyle = '#72c8c2';
+  for (const item of lakePaths) {
+    if (item.maxX < bounds.minX || item.minX > bounds.maxX || item.maxY < bounds.minY || item.minY > bounds.maxY) continue;
+    ctx.fill(item.path);
+    ctx.stroke(item.path);
+  }
+
+  // At world view, keep pixels visible as tiny dots; at close zoom, use true 1x1 cells.
+  const pixelSize = camera.zoom < 1 ? 1 / camera.zoom : 1;
+  for (const pixel of pixels.values()) {
+    if (pixel.x < bounds.minX || pixel.x > bounds.maxX || pixel.y < bounds.minY || pixel.y > bounds.maxY) continue;
+    ctx.fillStyle = pixel.color;
+    ctx.fillRect(pixel.x, pixel.y, pixelSize, pixelSize);
+  }
+  ctx.restore();
+
+  const center = screenToWorld(width / 2, height / 2);
+  const longitude = center.x / WORLD_SIZE * 360 - 180;
+  const latitude = 85 - ((center.y - WORLD_SIZE * 0.25) / (WORLD_SIZE * 0.5)) * 170;
+  document.getElementById('coordinates').textContent = `${latitude.toFixed(1)}°, ${longitude.toFixed(1)}°`;
+}
+
+function requestViewport() {
+  clearTimeout(viewTimer);
+  viewTimer = setTimeout(() => {
+    if (!socket.connected || camera.zoom < 0.075) return;
+    const bounds = visibleBounds();
+    const key = [Math.floor(bounds.minX / 64), Math.floor(bounds.minY / 64), Math.floor(bounds.maxX / 64), Math.floor(bounds.maxY / 64)].join(':');
+    if (key === lastBounds) return;
+    lastBounds = key;
+    socket.emit('viewport:request', bounds);
+  }, 150);
+}
+
+function setZoom(nextZoom, screenX = canvas.clientWidth / 2, screenY = canvas.clientHeight / 2) {
+  const anchor = screenToWorld(screenX, screenY);
+  camera.zoom = Math.max(0.004, Math.min(8, nextZoom));
+  camera.x = anchor.x - (screenX - canvas.clientWidth / 2) / camera.zoom;
+  camera.y = anchor.y - (screenY - canvas.clientHeight / 2) / camera.zoom;
+  camera.x = Math.max(0, Math.min(WORLD_SIZE, camera.x));
+  camera.y = Math.max(0, Math.min(WORLD_SIZE, camera.y));
+  draw();
+  requestViewport();
+}
+
+function addPixel(pixel) {
+  if (!pixel || !Number.isFinite(Number(pixel.x)) || !Number.isFinite(Number(pixel.y))) return;
+  pixels.set(`${pixel.x},${pixel.y}`, pixel);
+}
+
+function placeAt(screenX, screenY) {
+  const point = screenToWorld(screenX, screenY);
+  if (point.x < 0 || point.x >= WORLD_SIZE || point.y < 0 || point.y >= WORLD_SIZE) return;
+  if (typeof isLandWorld === 'function' && !isLandWorld(point.x, point.y, WORLD_SIZE)) {
+    toast('Burası su alanı. Yalnızca karaya piksel koyabilirsin.');
+    return;
+  }
+  if (!isLoggedIn) {
+    openAuth();
+    toast('Piksel koymak için önce giriş yap.');
+    return;
+  }
+  if (Date.now() < cooldownUntil) {
+    toast(`${Math.ceil((cooldownUntil - Date.now()) / 1000)} saniye bekle.`);
+    return;
+  }
+  socket.emit('pixel:place', { x: point.x, y: point.y, color: selectedColor });
+}
+
+function setAvatar(imageId, letterId, source, name) {
+  const image = document.getElementById(imageId);
+  const letter = document.getElementById(letterId);
+  if (source) {
+    image.src = source;
+    image.hidden = false;
+    letter.hidden = true;
+  } else {
+    image.removeAttribute('src');
+    image.hidden = true;
+    letter.hidden = false;
+    letter.textContent = (name || '?').charAt(0).toUpperCase();
+  }
+}
+
+function makeActionButton(label, className, callback) {
+  const button = document.createElement('button');
+  button.textContent = label;
+  if (className) button.className = className;
+  button.addEventListener('click', callback);
+  return button;
+}
+
+function setAccount(nextAccount) {
+  account = nextAccount || null;
+  isLoggedIn = Boolean(account);
+  username = account?.username || '';
+  document.getElementById('playerNameLabel').textContent = username || 'Giriş yap';
+  setAvatar('topAvatar', 'topAvatarLetter', account?.avatar, username);
+  document.getElementById('undoButton').disabled = !isLoggedIn;
+  document.getElementById('profileTitle').textContent = username || 'PixelBaykal';
+  document.getElementById('profileSubtitle').textContent = account ? 'PixelBaykal oyuncusu' : 'Dünyada kendi izini bırak.';
+  setAvatar('profileAvatarPreview', 'profileAvatarLetter', account?.avatar, username);
+
+  const statsNode = document.getElementById('profileStats');
+  statsNode.replaceChildren();
+  if (account) {
+    const pieces = [
+      [Number(account.pixelsPlaced || 0).toLocaleString('tr-TR'), 'PİKSEL'],
+      [account.role === 'admin' ? 'ADMIN' : 'OYUNCU', 'ROL']
+    ];
+    for (const [value, caption] of pieces) {
+      const item = document.createElement('div');
+      const strong = document.createElement('strong'); strong.textContent = value;
+      const small = document.createElement('small'); small.textContent = caption;
+      item.append(strong, small); statsNode.append(item);
+    }
+  }
+
+  const actions = document.getElementById('profileActions');
+  actions.replaceChildren();
+  document.getElementById('avatarEdit').hidden = !account;
+  if (account) {
+    if (account.role === 'admin') actions.append(makeActionButton('Moderasyon paneli', '', () => { location.href = '/admin.html'; }));
+    actions.append(makeActionButton('Çıkış yap', 'danger', logout));
+  } else {
+    actions.append(makeActionButton('Giriş yap / Hesap oluştur', '', () => { closeModal('profileModal'); openAuth(); }));
+  }
+}
+
+function openAuth() {
+  document.getElementById('authModal').classList.remove('hidden');
+  document.getElementById('nameInput').focus({ preventScroll: true });
+}
+function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+function setAuthMode(mode) {
+  authMode = mode;
+  document.getElementById('loginTab').classList.toggle('active', mode === 'login');
+  document.getElementById('registerTab').classList.toggle('active', mode === 'register');
+  document.getElementById('authSubmit').innerHTML = `${mode === 'login' ? 'Giriş yap' : 'Hesap oluştur'} <span>→</span>`;
+  document.getElementById('passwordInput').autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+  document.getElementById('authError').textContent = '';
+}
+
+async function apiJson(url, options = {}) {
+  let response;
+  try {
+    response = await fetch(url, { ...options, headers: { ...(options.headers || {}) } });
+  } catch (_) {
+    throw new Error('Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.');
+  }
+  const raw = await response.text();
+  let data;
+  try { data = raw ? JSON.parse(raw) : {}; }
+  catch (_) {
+    const error = new Error(response.status === 502 || response.status === 503
+      ? 'Sunucu şu anda yeniden bağlanıyor. Biraz bekleyip tekrar dene.'
+      : 'Sunucudan beklenmeyen bir yanıt geldi. Sayfayı yenileyip tekrar dene.');
+    error.status = response.status;
+    throw error;
+  }
+  if (!response.ok) {
+    const error = new Error(data.error || 'İşlem tamamlanamadı.');
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+async function restoreSession() {
+  if (!savedToken || restoring) return;
+  restoring = true;
+  try {
+    const data = await apiJson('/api/me', { headers: { Authorization: `Bearer ${savedToken}` } });
+    setAccount(data.account);
+    socket.auth = { token: savedToken };
+    if (socket.connected) socket.emit('session:refresh');
+  } catch (error) {
+    if (error.status === 401) {
+      localStorage.removeItem(tokenKey);
+      savedToken = '';
+      socket.auth = { token: '' };
+      setAccount(null);
+    } else {
+      if (!restoreTimer) restoreTimer = setTimeout(() => { restoreTimer = null; restoreSession(); }, 7000);
+    }
+  } finally {
+    restoring = false;
+  }
+}
+
+document.getElementById('loginTab').addEventListener('click', () => setAuthMode('login'));
+document.getElementById('registerTab').addEventListener('click', () => setAuthMode('register'));
+document.getElementById('authForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const name = document.getElementById('nameInput').value.trim();
+  const password = document.getElementById('passwordInput').value;
+  const errorNode = document.getElementById('authError');
+  const button = document.getElementById('authSubmit');
+  errorNode.textContent = '';
+  if (!name || !password) { errorNode.textContent = 'Kullanıcı adını ve şifreni gir.'; return; }
+  button.disabled = true;
+  button.textContent = 'İŞLENİYOR…';
+  try {
+    const data = await apiJson(authMode === 'login' ? '/api/login' : '/api/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: name, password })
+    });
+    savedToken = data.token;
+    localStorage.setItem(tokenKey, savedToken);
+    setAccount(data.account);
+    socket.auth = { token: savedToken };
+    if (socket.connected) socket.disconnect();
+    socket.connect();
+    document.getElementById('passwordInput').value = '';
+    closeModal('authModal');
+    toast(authMode === 'login' ? 'Tekrar hoş geldin!' : 'Hesabın oluşturuldu. Hoş geldin!');
+  } catch (error) {
+    errorNode.textContent = error.message;
+  } finally {
+    button.disabled = false;
+    setAuthMode(authMode);
+  }
+});
+
+async function logout() {
+  try { await apiJson('/api/logout', { method: 'POST', headers: { Authorization: `Bearer ${savedToken}` } }); }
+  catch (error) { toast(error.message); }
+  localStorage.removeItem(tokenKey);
+  savedToken = '';
+  socket.auth = { token: '' };
+  setAccount(null);
+  if (socket.connected) socket.disconnect();
+  socket.connect();
+  closeModal('profileModal');
+  toast('Çıkış yapıldı.');
+}
+
+document.getElementById('profileButton').addEventListener('click', () => document.getElementById('profileModal').classList.remove('hidden'));
+document.getElementById('avatarInput').addEventListener('change', async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  if (!isLoggedIn) { openAuth(); return; }
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) { toast('PNG, JPG veya WEBP türünde bir fotoğraf seç.'); event.target.value = ''; return; }
+  try {
+    const image = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = objectUrl; });
+    const size = Math.min(image.naturalWidth, image.naturalHeight);
+    const sx = (image.naturalWidth - size) / 2;
+    const sy = (image.naturalHeight - size) / 2;
+    const preview = document.createElement('canvas');
+    preview.width = 256; preview.height = 256;
+    preview.getContext('2d').drawImage(image, sx, sy, size, size, 0, 0, 256, 256);
+    URL.revokeObjectURL(objectUrl);
+    const avatar = preview.toDataURL('image/webp', 0.74);
+    const data = await apiJson('/api/profile/avatar', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${savedToken}` },
+      body: JSON.stringify({ avatar })
+    });
+    setAccount(data.account);
+    toast('Profil fotoğrafı güncellendi!');
+  } catch (error) {
+    toast(error.message || 'Fotoğraf yüklenemedi.');
+  } finally { event.target.value = ''; }
+});
+
+function togglePanel(id) {
+  const element = document.getElementById(id);
+  const shouldOpen = !element.classList.contains('open');
+  document.querySelectorAll('.floating-panel').forEach(panel => panel.classList.remove('open'));
+  if (shouldOpen) element.classList.add('open');
+  chatOpen = id === 'chatPanel' && shouldOpen;
+  if (chatOpen) {
+    chatUnread = 0;
+    document.getElementById('chatUnread').hidden = true;
+    document.getElementById('chatInput').focus({ preventScroll: true });
+  }
+  document.getElementById('paletteToggle').classList.toggle('active', id === 'palettePanel' && shouldOpen);
+  document.getElementById('chatToggle').classList.toggle('active', id === 'chatPanel' && shouldOpen);
+  document.getElementById('leaderToggle').classList.toggle('active', id === 'leaderPanel' && shouldOpen);
+}
+document.getElementById('paletteToggle').addEventListener('click', () => togglePanel('palettePanel'));
+document.getElementById('chatToggle').addEventListener('click', () => togglePanel('chatPanel'));
+document.getElementById('leaderToggle').addEventListener('click', () => togglePanel('leaderPanel'));
+document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => {
+  document.getElementById(button.dataset.close).classList.remove('open');
+  if (button.dataset.close === 'chatPanel') { chatOpen = false; document.getElementById('chatToggle').classList.remove('active'); }
+  if (button.dataset.close === 'palettePanel') document.getElementById('paletteToggle').classList.remove('active');
+  if (button.dataset.close === 'leaderPanel') document.getElementById('leaderToggle').classList.remove('active');
+}));
+
+COLORS.forEach(color => {
+  const button = document.createElement('button');
+  button.className = 'swatch' + (color === selectedColor ? ' selected' : '');
+  button.style.background = color;
+  button.title = color;
+  button.setAttribute('aria-label', `${color} rengini seç`);
+  button.addEventListener('click', () => {
+    selectedColor = color;
+    document.querySelectorAll('.swatch').forEach(item => item.classList.toggle('selected', item === button));
+    document.getElementById('selectedColor').style.background = color;
+    document.getElementById('dockColor').style.background = color;
+    document.getElementById('selectedHex').textContent = color;
+  });
+  document.getElementById('palette').append(button);
+});
+document.getElementById('selectedColor').style.background = selectedColor;
+document.getElementById('dockColor').style.background = selectedColor;
+
+function addChatMessage(message) {
+  const root = document.getElementById('chatMessages');
+  const line = document.createElement('div'); line.className = 'chat-line';
+  let avatar;
+  if (message.avatar) {
+    avatar = document.createElement('img'); avatar.src = message.avatar; avatar.alt = ''; avatar.className = 'chat-avatar';
+  } else {
+    avatar = document.createElement('span'); avatar.className = 'chat-avatar'; avatar.textContent = (message.name || '?').charAt(0).toUpperCase();
+  }
+  const body = document.createElement('div'); body.className = 'chat-body';
+  const meta = document.createElement('div'); meta.className = 'chat-meta';
+  const name = document.createElement('strong'); name.textContent = message.name || 'Oyuncu';
+  const time = document.createElement('time');
+  time.textContent = new Date(message.time || Date.now()).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+  meta.append(name, time);
+  const textNode = document.createElement('p'); textNode.textContent = message.message || '';
+  body.append(meta, textNode); line.append(avatar, body); root.append(line);
+  while (root.children.length > 150) root.removeChild(root.firstChild);
+  root.scrollTop = root.scrollHeight;
+  if (!chatOpen && message.accountId !== account?.id) {
+    chatUnread++;
+    const badge = document.getElementById('chatUnread'); badge.hidden = false;
+  }
+}
+
+document.getElementById('chatForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const input = document.getElementById('chatInput');
+  const message = input.value.trim();
+  if (!message) return;
+  if (!isLoggedIn) { openAuth(); toast('Sohbet için giriş yapmalısın.'); return; }
+  socket.emit('chat:send', message);
+  input.value = '';
+});
+
+function updateLeaderboard(items) {
+  const root = document.getElementById('leaderboard');
+  root.replaceChildren();
+  if (!items || !items.length) {
+    const empty = document.createElement('div'); empty.className = 'system-message'; empty.textContent = 'İlk pikselleri yerleştir, liderlik tablosuna gir!'; root.append(empty); return;
+  }
+  items.forEach((item, index) => {
+    const row = document.createElement('div'); row.className = 'leader-row';
+    const rank = document.createElement('span'); rank.className = 'leader-rank'; rank.textContent = String(index + 1).padStart(2, '0');
+    const avatar = document.createElement('span'); avatar.className = 'leader-avatar'; avatar.textContent = (item.name || '?').charAt(0).toUpperCase();
+    const name = document.createElement('span'); name.className = 'leader-name'; name.textContent = item.name;
+    const score = document.createElement('strong'); score.className = 'leader-score'; score.textContent = Number(item.count || 0).toLocaleString('tr-TR');
+    row.append(rank, avatar, name, score); root.append(row);
+  });
+}
+
+function pointerDistance(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+canvas.addEventListener('pointerdown', event => {
+  canvas.setPointerCapture(event.pointerId);
+  pointerMap.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  if (pointerMap.size === 1) {
+    panState = { id: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY, moved: false };
+    pinchState = null;
+  } else if (pointerMap.size === 2) {
+    const points = [...pointerMap.values()];
+    const rect = canvas.getBoundingClientRect();
+    const centerX = (points[0].x + points[1].x) / 2 - rect.left;
+    const centerY = (points[0].y + points[1].y) / 2 - rect.top;
+    pinchState = { distance: Math.max(1, pointerDistance(points[0], points[1])), zoom: camera.zoom, anchor: screenToWorld(centerX, centerY), moved: true };
+    panState = null;
+  }
+});
+canvas.addEventListener('pointermove', event => {
+  if (!pointerMap.has(event.pointerId)) return;
+  pointerMap.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  if (pointerMap.size >= 2 && pinchState) {
+    const points = [...pointerMap.values()].slice(0, 2);
+    const rect = canvas.getBoundingClientRect();
+    const centerX = (points[0].x + points[1].x) / 2 - rect.left;
+    const centerY = (points[0].y + points[1].y) / 2 - rect.top;
+    const distance = Math.max(1, pointerDistance(points[0], points[1]));
+    camera.zoom = Math.max(0.004, Math.min(8, pinchState.zoom * distance / pinchState.distance));
+    camera.x = pinchState.anchor.x - (centerX - canvas.clientWidth / 2) / camera.zoom;
+    camera.y = pinchState.anchor.y - (centerY - canvas.clientHeight / 2) / camera.zoom;
+    camera.x = Math.max(0, Math.min(WORLD_SIZE, camera.x));
+    camera.y = Math.max(0, Math.min(WORLD_SIZE, camera.y));
+    draw(); requestViewport();
+    return;
+  }
+  if (!panState || panState.id !== event.pointerId) return;
+  const dx = event.clientX - panState.lastX;
+  const dy = event.clientY - panState.lastY;
+  if (Math.abs(event.clientX - panState.startX) + Math.abs(event.clientY - panState.startY) > 5) panState.moved = true;
+  if (panState.moved) {
+    camera.x -= dx / camera.zoom;
+    camera.y -= dy / camera.zoom;
+    camera.x = Math.max(0, Math.min(WORLD_SIZE, camera.x));
+    camera.y = Math.max(0, Math.min(WORLD_SIZE, camera.y));
+    draw(); requestViewport();
+  }
+  panState.lastX = event.clientX; panState.lastY = event.clientY;
+});
+canvas.addEventListener('pointerup', event => {
+  const wasTap = pointerMap.size === 1 && panState && panState.id === event.pointerId && !panState.moved;
+  const rect = canvas.getBoundingClientRect();
+  pointerMap.delete(event.pointerId);
+  if (wasTap) placeAt(event.clientX - rect.left, event.clientY - rect.top);
+  if (pointerMap.size === 1) {
+    const [id, point] = [...pointerMap.entries()][0];
+    panState = { id, startX: point.x, startY: point.y, lastX: point.x, lastY: point.y, moved: true };
+    pinchState = null;
+  } else if (pointerMap.size === 0) {
+    panState = null; pinchState = null;
+  }
+});
+canvas.addEventListener('pointercancel', event => {
+  pointerMap.delete(event.pointerId);
+  if (pointerMap.size < 2) pinchState = null;
+  if (pointerMap.size === 0) panState = null;
+});
+canvas.addEventListener('wheel', event => {
+  event.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  setZoom(camera.zoom * (event.deltaY < 0 ? 1.22 : 0.82), event.clientX - rect.left, event.clientY - rect.top);
+}, { passive: false });
+
+document.getElementById('zoomIn').addEventListener('click', () => setZoom(camera.zoom * 1.4));
+document.getElementById('zoomOut').addEventListener('click', () => setZoom(camera.zoom / 1.4));
+document.getElementById('centerMap').addEventListener('click', () => {
+  camera = { x: WORLD_SIZE / 2, y: WORLD_SIZE / 2, zoom: Math.min(canvas.clientWidth / WORLD_SIZE, canvas.clientHeight / WORLD_SIZE) * 0.96 };
+  lastBounds = ''; draw(); requestViewport();
+});
+document.getElementById('undoButton').addEventListener('click', () => {
+  if (!isLoggedIn) { openAuth(); return; }
+  socket.emit('pixel:undo');
+});
+
+document.querySelectorAll('.modal-close').forEach(button => button.addEventListener('click', () => closeModal(button.closest('.modal').id)));
+document.querySelectorAll('.modal').forEach(modal => modal.addEventListener('click', event => { if (event.target === modal) closeModal(modal.id); }));
+
+socket.on('world:init', data => {
+  pixels.clear();
+  document.getElementById('pixelCount').textContent = Number(data.totalPixels || 0).toLocaleString('tr-TR');
+});
+socket.on('world:overview', list => { (list || []).forEach(addPixel); draw(); });
+socket.on('viewport:data', data => { (data.pixels || []).forEach(addPixel); draw(); });
+socket.on('pixel:placed', pixel => { addPixel(pixel); draw(); });
+socket.on('pixel:removed', point => { pixels.delete(`${point.x},${point.y}`); draw(); });
+socket.on('pixel:accepted', data => {
+  cooldownUntil = Number(data.nextAt || Date.now() + 3000);
+  clearInterval(cooldownTimer);
+  const hint = document.getElementById('mapHint');
+  cooldownTimer = setInterval(() => {
+    if (Date.now() >= cooldownUntil) {
+      clearInterval(cooldownTimer);
+      hint.textContent = 'Renk seç · Karaya dokun · Pikselin dünyada!';
+    } else {
+      hint.textContent = `Yeni piksel için ${Math.ceil((cooldownUntil - Date.now()) / 1000)} sn`;
+    }
+  }, 120);
+  toast('Piksel dünyaya eklendi!');
+});
+socket.on('pixel:rejected', data => {
+  if (data.reason === 'auth') openAuth();
+  toast(data.message || 'Piksel yerleştirilemedi.');
+});
+socket.on('world:stats', data => {
+  document.getElementById('onlineCount').textContent = Number(data.onlinePlayers || 0).toLocaleString('tr-TR');
+  document.getElementById('pixelCount').textContent = Number(data.totalPixels || 0).toLocaleString('tr-TR');
+  updateLeaderboard(data.leaderboard || []);
+});
+socket.on('chat:history', list => {
+  const root = document.getElementById('chatMessages');
+  root.replaceChildren();
+  (list || []).forEach(addChatMessage);
+  chatUnread = 0;
+  document.getElementById('chatUnread').hidden = true;
+});
+socket.on('chat:message', addChatMessage);
+socket.on('chat:error', data => toast(data.message || 'Mesaj gönderilemedi.'));
+socket.on('auth:ready', setAccount);
+socket.on('report:received', () => toast('Bildirim moderasyon kuyruğuna gönderildi.'));
+socket.on('action:error', data => toast(data.message || 'İşlem tamamlanamadı.'));
+socket.on('storage:status', data => {
+  document.getElementById('serverDot').classList.toggle('offline', !data.ready);
+});
+socket.on('storage:ready', () => {
+  document.getElementById('serverDot').classList.remove('offline');
+  if (savedToken) restoreSession();
+});
+socket.on('connect', () => {
+  document.getElementById('serverDot').classList.remove('offline');
+  lastBounds = '';
+  requestViewport();
+});
+socket.on('disconnect', () => document.getElementById('serverDot').classList.add('offline'));
+socket.on('connect_error', () => {
+  document.getElementById('serverDot').classList.add('offline');
+  if (Date.now() - lastConnectionToast > 12000) {
+    toast('Sunucuya yeniden bağlanılıyor…');
+    lastConnectionToast = Date.now();
+  }
+});
+
+if (savedToken) restoreSession();
 resize();
+window.addEventListener('keydown', event => {
+  if (event.target && ['INPUT', 'TEXTAREA'].includes(event.target.tagName)) return;
+  if (event.key === '+' || event.key === '=') setZoom(camera.zoom * 1.2);
+  if (event.key === '-') setZoom(camera.zoom / 1.2);
+  if (event.key === 'Escape') {
+    document.querySelectorAll('.floating-panel.open').forEach(panel => panel.classList.remove('open'));
+    document.querySelectorAll('.modal').forEach(modal => modal.classList.add('hidden'));
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && isLoggedIn) {
+    event.preventDefault(); socket.emit('pixel:undo');
+  }
+});

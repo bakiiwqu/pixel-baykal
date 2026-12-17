@@ -1,3 +1,71 @@
-<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PixelBaykal | Moderasyon</title><link rel="stylesheet" href="/style.css"><style>body{overflow:auto;padding:90px 18px;background:#eaf5f2}.admin{max-width:850px;margin:auto;background:#fbfefb;border-radius:18px;padding:22px;box-shadow:var(--shadow)}.admin h1{margin-top:0}.report{padding:14px;border-bottom:1px solid var(--line)}.report button{padding:9px 12px;border-radius:9px;background:#236f79;color:#fff;margin:8px 6px 0 0}</style></head><body><section class="admin"><h1>PixelBaykal · Moderasyon</h1><p id="status">Yükleniyor...</p><div id="reports"></div></section><script>
-const token=localStorage.getItem('pixel-token')||'';async function load(){const r=await fetch('/api/admin/reports',{headers:{Authorization:`Bearer ${token}`}});const d=await r.json();if(!r.ok){document.getElementById('status').textContent=d.error||'Yetki yok';return}document.getElementById('status').textContent=`${d.reports.length} açık bildirim`;const root=document.getElementById('reports');root.replaceChildren();d.reports.forEach(x=>{const el=document.createElement('div');el.className='report';el.textContent=`(${x.x}, ${x.y}) · ${x.pixelBy} · Bildiren: ${x.reporter}`;for(const [label,action] of [['İncelendi','resolve'],['Pikseli kaldır','remove-pixel']]){const b=document.createElement('button');b.textContent=label;b.onclick=async()=>{await fetch(`/api/admin/reports/${x.id}/${action}`,{method:'POST',headers:{Authorization:`Bearer ${token}`}});load()};el.append(b)}root.append(el)})}load();
-</script></body></html>
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#9ce7e2">
+  <title>PixelBaykal | Moderasyon</title>
+  <link rel="stylesheet" href="/style.css?v=5.0.0">
+  <style>
+    body{min-height:100%;height:auto;overflow:auto;background:#e8f5f1;padding:26px 14px}
+    .admin{width:min(850px,100%);margin:32px auto;background:#fbfefb;border:1px solid #fff;border-radius:20px;padding:clamp(18px,4vw,30px);box-shadow:var(--shadow)}
+    .admin h1{margin:0;color:#1c4248;font-size:22px}.admin p{color:#819997;font-size:13px}
+    .report{padding:16px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
+    .report-info{font-size:12px;color:#45696c}.report-actions{display:flex;gap:7px;flex-wrap:wrap}
+    .report button,.back{padding:9px 12px;border-radius:10px;background:#236f79;color:#fff;font-size:11px;font-weight:800}
+    .report button.danger{background:#b95a55}.back{display:inline-block;text-decoration:none;margin-top:14px;background:#eaf4ef;color:#356b70}
+    #status{min-height:20px}.empty{padding:25px 8px;text-align:center;color:#8da3a0;font-size:12px}
+  </style>
+</head>
+<body>
+  <main class="admin">
+    <h1>PixelBaykal · Moderasyon</h1>
+    <p>Oyuncuların bildirdiği pikselleri buradan inceleyebilirsin.</p>
+    <div id="status" role="status">Bildirimler yükleniyor…</div>
+    <div id="reports"></div>
+    <a class="back" href="/">← Dünya haritasına dön</a>
+  </main>
+<script>
+'use strict';
+const token = localStorage.getItem('pixel-token') || '';
+const statusNode = document.getElementById('status');
+const root = document.getElementById('reports');
+async function request(url, options = {}) {
+  const response = await fetch(url, { ...options, headers: { Authorization: `Bearer ${token}`, ...(options.headers || {}) } });
+  const raw = await response.text();
+  let data;
+  try { data = raw ? JSON.parse(raw) : {}; }
+  catch (_) { throw new Error('Sunucudan geçerli bir yanıt alınamadı. Biraz sonra tekrar dene.'); }
+  if (!response.ok) throw new Error(data.error || 'İşlem tamamlanamadı.');
+  return data;
+}
+async function load() {
+  try {
+    const data = await request('/api/admin/reports');
+    statusNode.textContent = `${data.reports.length} açık bildirim`;
+    root.replaceChildren();
+    if (!data.reports.length) {
+      const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = 'Şu anda incelenecek bildirim yok.'; root.append(empty); return;
+    }
+    data.reports.forEach(report => {
+      const item = document.createElement('section'); item.className = 'report';
+      const info = document.createElement('div'); info.className = 'report-info';
+      info.textContent = `(${report.x}, ${report.y}) · Piksel sahibi: ${report.pixelBy} · Bildiren: ${report.reporter}`;
+      const actions = document.createElement('div'); actions.className = 'report-actions';
+      for (const [label, action, danger] of [['İncelendi', 'resolve', false], ['Pikseli kaldır', 'remove-pixel', true]]) {
+        const button = document.createElement('button'); button.textContent = label; if (danger) button.className = 'danger';
+        button.addEventListener('click', async () => {
+          button.disabled = true;
+          try { await request(`/api/admin/reports/${encodeURIComponent(report.id)}/${action}`, { method: 'POST' }); await load(); }
+          catch (error) { statusNode.textContent = error.message; button.disabled = false; }
+        });
+        actions.append(button);
+      }
+      item.append(info, actions); root.append(item);
+    });
+  } catch (error) { statusNode.textContent = error.message; root.replaceChildren(); }
+}
+load();
+</script>
+</body>
+</html>

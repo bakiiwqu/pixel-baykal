@@ -1,4 +1,4 @@
-# PixelBaykal 5.0
+# PixelBaykal 7.9
 
 PixelBaykal is a real-time collaborative pixel canvas using a geographic world map.
 
@@ -28,6 +28,12 @@ PixelBaykal is a real-time collaborative pixel canvas using a geographic world m
 - Health check path: `/health`
 
 Keep the existing Neon project and the `pixel_world_store` table. The application reuses the existing JSON document keys (`state.json`, `accounts.json`, `sessions.json`, `reports.json`) and adds `chat.json` if it does not exist. Do not delete the Neon database or table when upgrading.
+
+## PixelBaykal 7.9
+
+- Winter Fest 2027 arayüzü baştan tasarlandı: kutup ışığı tonları, kar katmanları, yılbaşı ışıkları ve yenilenmiş paneller.
+- Harita okyanusu temaya göre koyu buz mavisi gradyan, kara alanları ise soğuk kar tonları kullanır.
+- Tema değiştirilince harita anında yeniden çizilir; mevcut hesap ve Neon verileri korunur.
 
 ## Upgrade note
 

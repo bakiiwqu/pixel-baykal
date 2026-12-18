@@ -118,37 +118,50 @@ function draw() {
   const height = canvas.clientHeight;
   if (!width || !height || !camera.zoom) return;
 
+  // Draw the coastline into a screen-sized raster first. The raster is already
+  // camera-transformed, so it must be blitted in screen coordinates, not again
+  // inside the world transform (the old code applied the camera twice).
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#9ce7e2';
   ctx.fillRect(0, 0, width, height);
 
   const bounds = visibleBounds();
-  const offsetX = width / 2 - camera.x * camera.zoom;
-  const offsetY = height / 2 - camera.y * camera.zoom;
-
-  ctx.save();
-  ctx.translate(offsetX, offsetY);
-  ctx.scale(camera.zoom, camera.zoom);
-
-  // Raster-style world: coastlines are drawn to a low-resolution buffer and enlarged without smoothing.
   const rasterScale = 1 / Math.max(1, camera.zoom);
   const rw = Math.max(1, Math.ceil(width * rasterScale));
   const rh = Math.max(1, Math.ceil(height * rasterScale));
   if (!window._landRaster || window._landRaster.width !== rw || window._landRaster.height !== rh) {
-    window._landRaster = document.createElement('canvas'); window._landRaster.width = rw; window._landRaster.height = rh;
+    window._landRaster = document.createElement('canvas');
+    window._landRaster.width = rw;
+    window._landRaster.height = rh;
   }
   const landCtx = window._landRaster.getContext('2d');
-  landCtx.setTransform(1,0,0,1,0,0); landCtx.fillStyle='#9ce7e2'; landCtx.fillRect(0,0,rw,rh);
+  landCtx.setTransform(1, 0, 0, 1, 0, 0);
+  landCtx.fillStyle = '#9ce7e2';
+  landCtx.fillRect(0, 0, rw, rh);
   landCtx.save();
-  landCtx.translate((width/2-camera.x*camera.zoom)*rasterScale,(height/2-camera.y*camera.zoom)*rasterScale);
-  landCtx.scale(camera.zoom*rasterScale,camera.zoom*rasterScale);
-  landCtx.fillStyle='#f7f8f3';
-  for(const item of landPaths){if(item.maxX<bounds.minX||item.minX>bounds.maxX||item.maxY<bounds.minY||item.minY>bounds.maxY)continue;landCtx.fill(item.path);}
-  landCtx.fillStyle='#9ce7e2';
-  for(const item of lakePaths){if(item.maxX<bounds.minX||item.minX>bounds.maxX||item.maxY<bounds.minY||item.minY>bounds.maxY)continue;landCtx.fill(item.path);}
+  landCtx.translate((width / 2 - camera.x * camera.zoom) * rasterScale,
+                    (height / 2 - camera.y * camera.zoom) * rasterScale);
+  landCtx.scale(camera.zoom * rasterScale, camera.zoom * rasterScale);
+  landCtx.fillStyle = '#f7f8f3';
+  for (const item of landPaths) {
+    if (item.maxX < bounds.minX || item.minX > bounds.maxX || item.maxY < bounds.minY || item.minY > bounds.maxY) continue;
+    landCtx.fill(item.path);
+  }
+  landCtx.fillStyle = '#9ce7e2';
+  for (const item of lakePaths) {
+    if (item.maxX < bounds.minX || item.minX > bounds.maxX || item.maxY < bounds.minY || item.minY > bounds.maxY) continue;
+    landCtx.fill(item.path);
+  }
   landCtx.restore();
-  ctx.save(); ctx.imageSmoothingEnabled=false; ctx.drawImage(window._landRaster,0,0,rw,rh,0,0,width,height); ctx.restore();
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(window._landRaster, 0, 0, rw, rh, 0, 0, width, height);
+  ctx.restore();
 
-  // At world view, keep pixels visible as tiny dots; at close zoom, use true 1x1 cells.
+  // Pixels use world coordinates, so only this layer receives the camera transform.
+  ctx.save();
+  ctx.translate(width / 2 - camera.x * camera.zoom, height / 2 - camera.y * camera.zoom);
+  ctx.scale(camera.zoom, camera.zoom);
   const pixelSize = camera.zoom < 1 ? 1 / camera.zoom : 1;
   for (const pixel of pixels.values()) {
     if (pixel.x < bounds.minX || pixel.x > bounds.maxX || pixel.y < bounds.minY || pixel.y > bounds.maxY) continue;
@@ -162,7 +175,6 @@ function draw() {
   const latitude = 85 - ((center.y - WORLD_SIZE * 0.25) / (WORLD_SIZE * 0.5)) * 170;
   document.getElementById('coordinates').textContent = `${latitude.toFixed(1)}°, ${longitude.toFixed(1)}°`;
 }
-
 function requestViewport() {
   clearTimeout(viewTimer);
   viewTimer = setTimeout(() => {
@@ -267,7 +279,10 @@ function setAccount(nextAccount) {
   if (document.getElementById('bioInput')) document.getElementById('bioInput').value = account?.bio || '';
   document.getElementById('profileUsername').textContent = account ? `@${username}` : '';
   document.getElementById('profileBannerPreview').style.backgroundImage = account?.banner ? `url(\"${account.banner}\")` : ''; 
-  setAvatar('profileAvatarPreview', 'profileAvatarLetter', account?.avatar, username);
+  setAvatar('profileAvatarPreview', 'profileAvatarLetter', account?.avatar, account?.nickname || username || 'P');
+  document.getElementById('profileAvatarLetter').textContent = (account?.nickname || username || 'P').charAt(0).toUpperCase();
+  const bannerEdit = document.querySelector('.banner-edit');
+  if (bannerEdit) bannerEdit.hidden = !account;
 
   const statsNode = document.getElementById('profileStats');
   statsNode.replaceChildren();
@@ -451,10 +466,6 @@ document.getElementById('bannerInput').addEventListener('change', async event =>
     setAccount(data.account); toast('Profil bannerı güncellendi!');
   } catch(error){ toast(error.message); } finally { event.target.value=''; }
 });
-document.getElementById('fontInput').addEventListener('change',event=>{document.querySelector('.profile-card').className='modal-card profile-card font-'+event.target.value;});
-document.getElementById('profileBackgroundInput').addEventListener('change',event=>{if(account?.owner)document.getElementById('profileBannerPreview').className='profile-banner bg-'+event.target.value;});
-document.getElementById('frameInput').addEventListener('change',event=>{if(account?.owner)document.querySelector('.profile-avatar-wrap').className='profile-avatar-wrap'+(event.target.value!=='none'?' frame-'+event.target.value:'');});
-
 document.getElementById('profileEditor').addEventListener('submit', async event => {
   event.preventDefault(); if (!isLoggedIn) return;
   const nickname=document.getElementById('nicknameInput').value.trim();
@@ -639,6 +650,11 @@ socket.on('connect_error', () => {
 });
 
 if (savedToken) restoreSession();
+
+window.addEventListener('pageshow', () => { if (savedToken) restoreSession(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && savedToken) restoreSession();
+});
 resize();
 window.addEventListener('keydown', event => {
   if (event.target && ['INPUT', 'TEXTAREA'].includes(event.target.tagName)) return;

@@ -59,6 +59,9 @@ let sessions = readJson(SESSIONS_FILE, {});
 let reports = readJson(REPORTS_FILE, []);
 let chatMessages = readJson(CHAT_FILE, []);
 let energyPools = readJson(ENERGY_POOLS_FILE, {});
+let templates = readJson(path.join(DATA_DIR, 'templates.json'), {});
+let clans = readJson(path.join(DATA_DIR, 'clans.json'), {});
+let posts = readJson(path.join(DATA_DIR, 'posts.json'), []);
 const chatReports = [];
 const recentChat = new Map();
 let totalPixels = Object.keys(pixels).length;
@@ -129,6 +132,9 @@ function applyStoredDocuments(stored) {
   reports = stored['reports.json'] || reports;
   chatMessages = stored['chat.json'] || chatMessages;
   energyPools = stored['energy-pools.json'] || energyPools;
+  templates = stored['templates.json'] || templates;
+  clans = stored['clans.json'] || clans;
+  posts = stored['posts.json'] || posts;
   totalPixels = Object.keys(pixels).length;
   rebuildChunks();
 }
@@ -172,9 +178,10 @@ function makeToken() { return crypto.randomBytes(32).toString('hex'); }
 function validUsername(name) { return /^[a-zA-Z0-9_]{3,18}$/.test(name); }
 function hashPassword(password, salt) { return crypto.scryptSync(password, salt, 64).toString('hex'); }
 function isOwner(account) { return Boolean(account && account.usernameLower === 'baki'); }
+function canUseProfilePerks(account) { return isOwner(account) || Boolean(account && ['admin','moderator'].includes(account.role)); }
 function isAdmin(account) {
   const adminName = String(process.env.ADMIN_USERNAME || '').trim().toLowerCase();
-  return isOwner(account) || Boolean(adminName && account && account.usernameLower === adminName);
+  return isOwner(account) || Boolean(account && ['admin','moderator'].includes(account.role)) || Boolean(adminName && account && account.usernameLower === adminName);
 }
 function ipHash(ip) { return crypto.createHash('sha256').update(String(ip || 'unknown').replace(/^::ffff:/, '')).digest('hex'); }
 function bindEnergyGroup(account, ip) {
@@ -201,8 +208,8 @@ function publicAccount(account) {
     nickname: account.nickname || account.username,
     energy: currentEnergy(account),
     energyUpdatedAt: Number((account.energyGroupHash && energyPools[account.energyGroupHash]?.updatedAt) || account.energyUpdatedAt || Date.now()),
-    role: isOwner(account) ? 'owner' : (isAdmin(account) ? 'admin' : (account.role || 'player')),
-    owner: isOwner(account), font: account.font || 'default', frame: isOwner(account) ? (account.frame || 'none') : 'none', profileBackground: isOwner(account) ? (account.profileBackground || 'mint') : 'mint', profileBackgroundImage: isOwner(account) ? (account.profileBackgroundImage || null) : null,
+    role: isOwner(account) ? 'owner' : (['admin','moderator'].includes(account.role) ? account.role : 'player'),
+    owner: isOwner(account), font: account.font || 'default', frame: canUseProfilePerks(account) ? (account.frame || 'none') : 'none', profileBackground: canUseProfilePerks(account) ? (account.profileBackground || 'mint') : 'mint', profileBackgroundImage: canUseProfilePerks(account) ? (account.profileBackgroundImage || null) : null,
     brushSize: Number(account.pixelsPlaced || 0) >= 50000 ? 5 : Number(account.pixelsPlaced || 0) >= 10000 ? 3 : 1, muteUntil: Number(account.muteUntil || 0)
   };
 }
@@ -237,7 +244,7 @@ function makeSession(account) {
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '1mb', strict: true }));
+app.use(express.json({ limit: '4mb', strict: true }));
 app.use(express.static(path.join(__dirname, 'public'), {
   etag: true,
   setHeaders(response, filePath) {
@@ -357,9 +364,9 @@ app.put('/api/profile', requireAccount, asyncRoute((req, res) => withMutation(as
   const bio = String(req.body?.bio ?? req.account.bio ?? '').trim();
   const banner = String(req.body?.banner ?? req.account.banner ?? '');
   const font = ['default','pixel','serif','mono','rounded','elegant'].includes(req.body?.font) ? req.body.font : (req.account.font || 'default');
-  const frame = isOwner(req.account) && ['none','gold','rainbow','diamond','fire','ocean','royal','neon'].includes(req.body?.frame) ? req.body.frame : (req.account.frame || 'none');
-  const profileBackground = isOwner(req.account) && ['mint','sunset','aurora','galaxy','ocean','ember','lavender','gold'].includes(req.body?.profileBackground) ? req.body.profileBackground : (req.account.profileBackground || 'mint');
-  const profileBackgroundImage = isOwner(req.account) ? String(req.body?.profileBackgroundImage ?? req.account.profileBackgroundImage ?? '') : '';
+  const frame = canUseProfilePerks(req.account) && ['none','gold','rainbow','diamond','fire','ocean','royal','neon'].includes(req.body?.frame) ? req.body.frame : (req.account.frame || 'none');
+  const profileBackground = canUseProfilePerks(req.account) && ['mint','sunset','aurora','galaxy','ocean','ember','lavender','gold'].includes(req.body?.profileBackground) ? req.body.profileBackground : (req.account.profileBackground || 'mint');
+  const profileBackgroundImage = canUseProfilePerks(req.account) ? String(req.body?.profileBackgroundImage ?? req.account.profileBackgroundImage ?? '') : '';
   if (profileBackgroundImage && (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(profileBackgroundImage) || profileBackgroundImage.length > 360000)) {
     return res.status(400).json({ ok: false, error: 'Arka plan görseli geçersiz veya çok büyük. Daha küçük bir görsel seç.' });
   }
@@ -402,12 +409,99 @@ app.get('/api/profile/:username', (req, res) => {
     nickname: account.nickname || account.username,
     bio: account.bio || '',
     banner: account.banner || null,
-    font: account.font || 'default', frame: isOwner(account) ? (account.frame || 'none') : 'none', profileBackground: isOwner(account) ? (account.profileBackground || 'mint') : 'mint', profileBackgroundImage: isOwner(account) ? (account.profileBackgroundImage || null) : null, owner: isOwner(account),
+    font: account.font || 'default', frame: canUseProfilePerks(account) ? (account.frame || 'none') : 'none', profileBackground: canUseProfilePerks(account) ? (account.profileBackground || 'mint') : 'mint', profileBackgroundImage: canUseProfilePerks(account) ? (account.profileBackgroundImage || null) : null, owner: isOwner(account),
     avatar: account.avatar || null,
     pixelsPlaced: Number(account.pixelsPlaced || 0),
     createdAt: account.createdAt
   } });
 });
+
+
+function featurePublicTemplate(item) {
+  return { id:item.id, name:item.name, image:item.image, width:item.width||512, height:item.height||512, x:item.x, y:item.y, owner:item.owner, createdAt:item.createdAt };
+}
+app.get('/api/features', (req,res) => {
+  const user = accountFromToken(String(req.headers.authorization||'').replace(/^Bearer /,''));
+  const ownTemplates = user ? (templates[user.id] || []) : [];
+  const ownClan = user ? Object.values(clans).find(c => c.members.includes(user.id)) || null : null;
+  return res.json({ ok:true, templates:ownTemplates.map(featurePublicTemplate), clans:Object.values(clans).map(c=>({id:c.id,name:c.name,description:c.description,owner:c.owner,members:c.members.length,memberIds:c.members})), posts:posts.slice(-80).reverse().map(p=>({id:p.id,title:p.title,description:p.description,image:p.image,author:p.author,createdAt:p.createdAt})), clan:ownClan ? {id:ownClan.id,name:ownClan.name,description:ownClan.description,owner:ownClan.owner,members:ownClan.members} : null });
+});
+app.post('/api/templates', requireAccount, asyncRoute((req,res)=>withMutation(async()=>{
+  const name=String(req.body?.name||'Şablon').trim().slice(0,32);
+  const image=String(req.body?.image||'');
+  const x=clampInt(req.body?.x,0,WORLD_SIZE-1), y=clampInt(req.body?.y,0,WORLD_SIZE-1);
+  if(!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(image)||image.length>2200000) return res.status(400).json({ok:false,error:'Görsel geçersiz veya 1.6 MB sınırını aşıyor.'});
+  if(x===null||y===null) return res.status(400).json({ok:false,error:'X/Y koordinatları geçersiz.'});
+  const width=clampInt(req.body?.width,1,2048)||512, height=clampInt(req.body?.height,1,2048)||512;
+  const item={id:crypto.randomUUID(),name,image,x,y,width,height,owner:req.account.username,createdAt:Date.now()};
+  const next={...templates,[req.account.id]:[...(templates[req.account.id]||[]),item].slice(-30)};
+  await writeDocuments({'templates.json':next}); templates=next;
+  res.json({ok:true,template:featurePublicTemplate(item)});
+})));
+app.put('/api/templates/:id', requireAccount, asyncRoute((req,res)=>withMutation(async()=>{
+ const list=templates[req.account.id]||[],index=list.findIndex(t=>t.id===req.params.id);if(index<0)return res.status(404).json({ok:false,error:'Şablon bulunamadı.'});
+ const x=clampInt(req.body?.x,0,WORLD_SIZE-1),y=clampInt(req.body?.y,0,WORLD_SIZE-1),width=clampInt(req.body?.width,1,2048),height=clampInt(req.body?.height,1,2048);
+ if([x,y,width,height].some(v=>v===null))return res.status(400).json({ok:false,error:'Koordinat veya boyut geçersiz.'});
+ const updated={...list[index],x,y,width,height};const next={...templates,[req.account.id]:list.map((t,i)=>i===index?updated:t)};
+ await writeDocuments({'templates.json':next});templates=next;res.json({ok:true,template:featurePublicTemplate(updated)});
+})));
+app.delete('/api/templates/:id', requireAccount, asyncRoute((req,res)=>withMutation(async()=>{
+  const next={...templates,[req.account.id]:(templates[req.account.id]||[]).filter(t=>t.id!==req.params.id)};
+  await writeDocuments({'templates.json':next}); templates=next; res.json({ok:true});
+})));
+app.post('/api/posts', requireAccount, asyncRoute((req,res)=>withMutation(async()=>{
+  const title=String(req.body?.title||'').trim().slice(0,40), description=String(req.body?.description||'').trim().slice(0,240), image=String(req.body?.image||'');
+  if(!title||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(image)||image.length>2200000) return res.status(400).json({ok:false,error:'Başlık ve geçerli bir görsel gerekli (1.6 MB sınırı).'});
+  const item={id:crypto.randomUUID(),title,description,image,author:req.account.nickname||req.account.username,ownerId:req.account.id,createdAt:Date.now()};
+  const next=[...posts,item].slice(-300); await writeDocuments({'posts.json':next}); posts=next; res.json({ok:true,post:item});
+})));
+app.post('/api/posts/:id/add-template', requireAccount, asyncRoute((req,res)=>withMutation(async()=>{
+  const post=posts.find(p=>p.id===req.params.id); if(!post) return res.status(404).json({ok:false,error:'Gönderi bulunamadı.'});
+  const x=clampInt(req.body?.x,0,WORLD_SIZE-1), y=clampInt(req.body?.y,0,WORLD_SIZE-1); if(x===null||y===null)return res.status(400).json({ok:false,error:'Koordinat geçersiz.'});
+  const item={id:crypto.randomUUID(),name:post.title,image:post.image,x,y,width:512,height:512,owner:req.account.username,createdAt:Date.now()};
+  const next={...templates,[req.account.id]:[...(templates[req.account.id]||[]),item].slice(-30)};
+  await writeDocuments({'templates.json':next}); templates=next; res.json({ok:true,template:featurePublicTemplate(item)});
+})));
+app.post('/api/clans', requireAccount, asyncRoute((req,res)=>withMutation(async()=>{
+  if(Number(req.account.pixelsPlaced||0)<100000)return res.status(403).json({ok:false,error:'Klan kurmak için toplam 100.000 piksel yerleştirmiş olmalısın.'});
+  if(Object.values(clans).some(c=>c.members.includes(req.account.id)))return res.status(409).json({ok:false,error:'Zaten bir klana üyesin.'});
+  const name=String(req.body?.name||'').trim().slice(0,24), description=String(req.body?.description||'').trim().slice(0,160);
+  if(name.length<3)return res.status(400).json({ok:false,error:'Klan adı en az 3 karakter olmalı.'});
+  if(Object.values(clans).some(c=>c.name.toLowerCase()===name.toLowerCase()))return res.status(409).json({ok:false,error:'Bu klan adı alınmış.'});
+  const clan={id:crypto.randomUUID(),name,description,owner:req.account.id,members:[req.account.id],createdAt:Date.now()};
+  const next={...clans,[clan.id]:clan}; await writeDocuments({'clans.json':next}); clans=next; res.json({ok:true,clan});
+})));
+app.put('/api/clans/:id', requireAccount, asyncRoute((req,res)=>withMutation(async()=>{
+ const clan=clans[req.params.id];if(!clan)return res.status(404).json({ok:false,error:'Klan bulunamadı.'});
+ if(clan.owner!==req.account.id)return res.status(403).json({ok:false,error:'Yalnızca klan sahibi düzenleyebilir.'});
+ const name=String(req.body?.name||clan.name).trim().slice(0,24),description=String(req.body?.description||'').trim().slice(0,160);
+ if(name.length<3)return res.status(400).json({ok:false,error:'Klan adı en az 3 karakter olmalı.'});
+ if(Object.values(clans).some(c=>c.id!==clan.id&&c.name.toLowerCase()===name.toLowerCase()))return res.status(409).json({ok:false,error:'Bu klan adı alınmış.'});
+ const next={...clans,[clan.id]:{...clan,name,description}};await writeDocuments({'clans.json':next});clans=next;res.json({ok:true});
+})));
+app.post('/api/clans/:id/join', requireAccount, asyncRoute((req,res)=>withMutation(async()=>{
+  if(Number(req.account.pixelsPlaced||0)<25000)return res.status(403).json({ok:false,error:'Klana katılmak için toplam 25.000 piksel yerleştirmiş olmalısın.'});
+  if(Object.values(clans).some(c=>c.members.includes(req.account.id)))return res.status(409).json({ok:false,error:'Önce mevcut klanından ayrılmalısın.'});
+  const clan=clans[req.params.id]; if(!clan)return res.status(404).json({ok:false,error:'Klan bulunamadı.'});
+  const next={...clans,[clan.id]:{...clan,members:[...clan.members,req.account.id]}}; await writeDocuments({'clans.json':next}); clans=next; res.json({ok:true});
+})));
+app.post('/api/clans/leave', requireAccount, asyncRoute((req,res)=>withMutation(async()=>{
+  const clan=Object.values(clans).find(c=>c.members.includes(req.account.id)); if(!clan)return res.status(404).json({ok:false,error:'Bir klana üye değilsin.'});
+  const next={...clans,[clan.id]:{...clan,members:clan.members.filter(id=>id!==req.account.id)}}; await writeDocuments({'clans.json':next}); clans=next; res.json({ok:true});
+})));
+app.post('/api/owner/role', requireAccount, asyncRoute((req,res)=>withMutation(async()=>{
+  if(!isOwner(req.account))return res.status(403).json({ok:false,error:'Bu işlem yalnızca Owner tarafından yapılabilir.'});
+  const target=Object.values(accounts).find(a=>a.usernameLower===String(req.body?.username||'').toLowerCase()); if(!target||isOwner(target))return res.status(404).json({ok:false,error:'Oyuncu bulunamadı.'});
+  const role=['player','moderator','admin'].includes(req.body?.role)?req.body.role:'player';
+  const next={...target,role}; const all={...accounts,[target.id]:next}; await writeDocuments({'accounts.json':all}); accounts=all; res.json({ok:true});
+})));
+app.post('/api/owner/ban', requireAccount, asyncRoute(async(req,res)=>{
+  if(!isOwner(req.account)&&req.account.role!=='admin'&&req.account.role!=='moderator')return res.status(403).json({ok:false,error:'Yetki yok.'});
+  const target=Object.values(accounts).find(a=>a.usernameLower===String(req.body?.username||'').toLowerCase()); if(!target||isOwner(target))return res.status(404).json({ok:false,error:'Oyuncu bulunamadı.'});
+  target.banUntil=req.body?.unban?0:Number.MAX_SAFE_INTEGER; accounts[target.id]=target; await writeDocuments({'accounts.json':accounts});
+  if(target.banUntil> Date.now())for(const client of io.sockets.sockets.values())if(client.data.account?.id===target.id)client.disconnect(true);
+  res.json({ok:true});
+}));
 
 app.post('/api/logout', requireAccount, asyncRoute((req, res) => withMutation(async () => {
   const nextSessions = { ...sessions };

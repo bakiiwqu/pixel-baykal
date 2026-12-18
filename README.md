@@ -40,7 +40,7 @@ The coastline and inland-water polygons are derived from GSHHG-compatible Basema
 
 ## PixelBaykal 6.0
 
-- Oyuncu enerjisi: 1000 maksimum, saniyede +1, her pikselde -0.5. Enerji sunucu tarafında hesaplanır ve hesap kaydında saklanır.
+- Oyuncu enerjisi: 500 maksimum, 2 saniyede +1, her pikselde -0.5. Enerji sunucu tarafında hesaplanır ve hesap kaydında saklanır.
 - Kalem modu: dokunup sürükleyerek kara üzerinde çizim.
 - Geri alma özelliği kaldırıldı.
 - Profil: avatar, banner, takma ad ve 160 karakter açıklama.
@@ -52,7 +52,7 @@ Render servisinin Environment Variables bölümünde `DATABASE_URL` mutlaka Neon
 
 ## PixelBaykal 6.3
 
-- Energy: 500 maximum, 2 energy per placed pixel, +1 energy every 5 seconds.
+- Energy: 500 maximum, 0.5 energy per placed pixel, +1 energy every 2 seconds.
 - Accounts connected from the same public IP share a server-side energy pool. Only a SHA-256 IP hash is stored; raw IP addresses are not saved in account records.
 - Brush sizes: 1x1 by default, 3x3 after 10,000 placements, 5x5 after 50,000 placements. Brush placement is validated cell-by-cell against land polygons on the server.
 - Two-finger pinch zoom cancels drawing for that gesture.

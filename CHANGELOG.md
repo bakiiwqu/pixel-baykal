@@ -1,5 +1,7 @@
-# PixelBaykal 7.0
+# PixelBaykal 7.2
 
-- Enerji yenilenmesi saniyede 1 enerji olacak şekilde sunucu ve arayüzde eşitlendi.
-- Owner tanıma sistemi, kullanıcı adından bağımsız kalıcı `role: owner` / `owner: true` etiketini destekleyecek şekilde genişletildi.
-- Eski `baki` Owner hesabı geriye dönük uyumluluk için korunmuştur.
+- Sohbet mesajlarındaki oyuncu adına dokunarak herkese açık profili görüntüleme eklendi.
+- Liderlik tablosundaki oyuncu adları profil bağlantısı oldu.
+- Genel profil penceresine avatar, banner, açıklama, rol, piksel sayısı ve katılım tarihi eklendi.
+- Sohbet mesajlarında profil eşleştirmesi için kullanıcı adı saklanıyor.
+- 7.1 Owner ayrıcalıkları ve mevcut PostgreSQL/Neon kayıt düzeni korundu.

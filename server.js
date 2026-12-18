@@ -206,11 +206,11 @@ function publicAccount(account) {
     banner: account.banner || null,
     bio: account.bio || '',
     nickname: account.nickname || account.username,
-    energy: currentEnergy(account),
+    energy: isOwner(account) ? ENERGY_MAX : currentEnergy(account),
     energyUpdatedAt: Number((account.energyGroupHash && energyPools[account.energyGroupHash]?.updatedAt) || account.energyUpdatedAt || Date.now()),
     role: isOwner(account) ? 'owner' : (['admin','moderator'].includes(account.role) ? account.role : 'player'),
     owner: isOwner(account), font: account.font || 'default', frame: canUseProfilePerks(account) ? (account.frame || 'none') : 'none', profileBackground: canUseProfilePerks(account) ? (account.profileBackground || 'mint') : 'mint', profileBackgroundImage: canUseProfilePerks(account) ? (account.profileBackgroundImage || null) : null,
-    brushSize: Number(account.pixelsPlaced || 0) >= 50000 ? 5 : Number(account.pixelsPlaced || 0) >= 10000 ? 3 : 1, muteUntil: Number(account.muteUntil || 0)
+    brushSize: isOwner(account) ? 5 : (Number(account.pixelsPlaced || 0) >= 50000 ? 5 : Number(account.pixelsPlaced || 0) >= 10000 ? 3 : 1), muteUntil: Number(account.muteUntil || 0)
   };
 }
 function accountFromToken(token) {
@@ -402,14 +402,14 @@ function socketAccountRefresh(account) {
 
 app.get('/api/profile/:username', (req, res) => {
   const target = String(req.params.username || '').toLowerCase();
-  const account = Object.values(accounts).find(item => item.usernameLower === target);
+  const account = Object.values(accounts).find(item => item.usernameLower === target || String(item.nickname || '').trim().toLowerCase() === target);
   if (!account) return res.status(404).json({ ok: false, error: 'Oyuncu bulunamadı.' });
   return res.json({ ok: true, profile: {
     username: account.username,
     nickname: account.nickname || account.username,
     bio: account.bio || '',
     banner: account.banner || null,
-    font: account.font || 'default', frame: canUseProfilePerks(account) ? (account.frame || 'none') : 'none', profileBackground: canUseProfilePerks(account) ? (account.profileBackground || 'mint') : 'mint', profileBackgroundImage: canUseProfilePerks(account) ? (account.profileBackgroundImage || null) : null, owner: isOwner(account),
+    font: account.font || 'default', frame: canUseProfilePerks(account) ? (account.frame || 'none') : 'none', profileBackground: canUseProfilePerks(account) ? (account.profileBackground || 'mint') : 'mint', profileBackgroundImage: canUseProfilePerks(account) ? (account.profileBackgroundImage || null) : null, owner: isOwner(account), role: isOwner(account) ? 'owner' : (['admin','moderator'].includes(account.role) ? account.role : 'player'),
     avatar: account.avatar || null,
     pixelsPlaced: Number(account.pixelsPlaced || 0),
     createdAt: account.createdAt
@@ -463,7 +463,7 @@ app.post('/api/posts/:id/add-template', requireAccount, asyncRoute((req,res)=>wi
   await writeDocuments({'templates.json':next}); templates=next; res.json({ok:true,template:featurePublicTemplate(item)});
 })));
 app.post('/api/clans', requireAccount, asyncRoute((req,res)=>withMutation(async()=>{
-  if(Number(req.account.pixelsPlaced||0)<100000)return res.status(403).json({ok:false,error:'Klan kurmak için toplam 100.000 piksel yerleştirmiş olmalısın.'});
+  if(!isOwner(req.account) && Number(req.account.pixelsPlaced||0)<100000)return res.status(403).json({ok:false,error:'Klan kurmak için toplam 100.000 piksel yerleştirmiş olmalısın.'});
   if(Object.values(clans).some(c=>c.members.includes(req.account.id)))return res.status(409).json({ok:false,error:'Zaten bir klana üyesin.'});
   const name=String(req.body?.name||'').trim().slice(0,24), description=String(req.body?.description||'').trim().slice(0,160);
   if(name.length<3)return res.status(400).json({ok:false,error:'Klan adı en az 3 karakter olmalı.'});
@@ -480,7 +480,7 @@ app.put('/api/clans/:id', requireAccount, asyncRoute((req,res)=>withMutation(asy
  const next={...clans,[clan.id]:{...clan,name,description}};await writeDocuments({'clans.json':next});clans=next;res.json({ok:true});
 })));
 app.post('/api/clans/:id/join', requireAccount, asyncRoute((req,res)=>withMutation(async()=>{
-  if(Number(req.account.pixelsPlaced||0)<25000)return res.status(403).json({ok:false,error:'Klana katılmak için toplam 25.000 piksel yerleştirmiş olmalısın.'});
+  if(!isOwner(req.account) && Number(req.account.pixelsPlaced||0)<25000)return res.status(403).json({ok:false,error:'Klana katılmak için toplam 25.000 piksel yerleştirmiş olmalısın.'});
   if(Object.values(clans).some(c=>c.members.includes(req.account.id)))return res.status(409).json({ok:false,error:'Önce mevcut klanından ayrılmalısın.'});
   const clan=clans[req.params.id]; if(!clan)return res.status(404).json({ok:false,error:'Klan bulunamadı.'});
   const next={...clans,[clan.id]:{...clan,members:[...clan.members,req.account.id]}}; await writeDocuments({'clans.json':next}); clans=next; res.json({ok:true});
@@ -659,7 +659,7 @@ io.on('connection', socket => {
       const color = String(payload && payload.color || '').toLowerCase();
       if (x === null || y === null || !/^#[0-9a-f]{6}$/.test(color)) return;
       const requested = Number(payload?.brushSize || 1);
-      const allowed = Number(account.pixelsPlaced || 0) >= 50000 ? [1,3,5] : Number(account.pixelsPlaced || 0) >= 10000 ? [1,3] : [1];
+      const allowed = isOwner(account) ? [1,3,5] : (Number(account.pixelsPlaced || 0) >= 50000 ? [1,3,5] : Number(account.pixelsPlaced || 0) >= 10000 ? [1,3] : [1]);
       const brushSize = allowed.includes(requested) ? requested : 1;
       const half = Math.floor(brushSize / 2);
       const cells = [];
@@ -670,8 +670,8 @@ io.on('connection', socket => {
       if (!cells.length) return socket.emit('pixel:rejected', { reason:'water', message:'Burası su alanı. Yalnızca karaya piksel koyabilirsin.' });
       const groupKey = account.energyGroupHash || bindEnergyGroup(account, socket.handshake.address);
       const pool = energyPools[groupKey] || (energyPools[groupKey]={energy:ENERGY_MAX,updatedAt:now});
-      const energyBefore = currentEnergy(account, now);
-      const cost = cells.length * ENERGY_COST;
+      const energyBefore = isOwner(account) ? ENERGY_MAX : currentEnergy(account, now);
+      const cost = isOwner(account) ? 0 : cells.length * ENERGY_COST;
       if (energyBefore < cost) return socket.emit('pixel:rejected', { reason:'energy', message:`Bu fırça için ${cost} enerji gerekiyor.`, energy:energyBefore });
       const oldPool = { ...pool };
       const oldPixels = new Map();
@@ -679,7 +679,7 @@ io.on('connection', socket => {
       const oldPlaced = Number(account.pixelsPlaced || 0);
       const statName = account.nickname || account.username;
       const created=[];
-      pool.energy = Math.max(0, energyBefore-cost); pool.updatedAt=now;
+      pool.energy = isOwner(account) ? ENERGY_MAX : Math.max(0, energyBefore-cost); pool.updatedAt=now;
       for (const cell of cells) {
         const key=`${cell.x},${cell.y}`; oldPixels.set(key,pixels[key]||null);
         const pixel={x:cell.x,y:cell.y,color,by:statName,accountId:account.id,at:now};
@@ -697,7 +697,7 @@ io.on('connection', socket => {
       }
       socket.data.account=account;
       for (const pixel of created) emitPixel(pixel);
-      socket.emit('pixel:accepted',{energy:pool.energy,energyUpdatedAt:pool.updatedAt,placed:cells.length,brushSize});
+      socket.emit('pixel:accepted',{energy:isOwner(account)?ENERGY_MAX:pool.energy,energyUpdatedAt:pool.updatedAt,placed:cells.length,brushSize});
       emitStats();
     } catch(error) { console.error('[pixel] placement failed:',error.message); socket.emit('pixel:rejected',{reason:'server',message:'Piksel yerleştirilemedi. Tekrar dene.'}); }
   }));
@@ -752,7 +752,7 @@ io.on('connection', socket => {
       socket.data.lastChatAt=now;
       const replyTo=String(raw?.replyTo||'');
       const parent=replyTo?chatMessages.find(m=>m.id===replyTo):null;
-      const entry={id:crypto.randomUUID(),name:account.nickname||account.username,accountId:account.id,avatar:account.avatar||null,owner:isOwner(account),font:account.font||'default',message,time:now,replyTo:parent?{id:parent.id,name:parent.name,message:parent.message.slice(0,80)}:null};
+      const entry={id:crypto.randomUUID(),name:account.nickname||account.username,username:account.username,accountId:account.id,avatar:account.avatar||null,owner:isOwner(account),font:account.font||'default',message,time:now,replyTo:parent?{id:parent.id,name:parent.name,message:parent.message.slice(0,80)}:null};
       const next=[...chatMessages,entry].slice(-MAX_CHAT_HISTORY);
       await writeDocuments({'chat.json':next}); chatMessages=next; io.emit('chat:message',entry);
     } catch(error) { console.error('[chat] save failed:',error.message); socket.emit('chat:error',{message:'Mesaj kaydedilemedi. Tekrar dene.'}); }

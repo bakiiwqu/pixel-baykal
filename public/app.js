@@ -136,8 +136,30 @@ function draw() {
   // right/bottom part of high-DPI mobile canvases black.
   const dpr = canvas.width / width || 1;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = '#9ce7e2';
+  const winterTheme = document.body.dataset.theme === 'newyear';
+  if (winterTheme) {
+    const winterSea = ctx.createLinearGradient(0, 0, width, height);
+    winterSea.addColorStop(0, '#123851');
+    winterSea.addColorStop(0.38, '#0c2a45');
+    winterSea.addColorStop(0.72, '#091e37');
+    winterSea.addColorStop(1, '#061528');
+    ctx.fillStyle = winterSea;
+  } else {
+    ctx.fillStyle = '#9ce7e2';
+  }
   ctx.fillRect(0, 0, width, height);
+  if (winterTheme) {
+    const auroraA = ctx.createRadialGradient(width * 0.23, height * 0.03, 0, width * 0.23, height * 0.03, Math.max(width, height) * 0.72);
+    auroraA.addColorStop(0, 'rgba(54, 174, 151, 0.16)');
+    auroraA.addColorStop(1, 'rgba(54, 174, 151, 0)');
+    ctx.fillStyle = auroraA;
+    ctx.fillRect(0, 0, width, height);
+    const auroraB = ctx.createRadialGradient(width * 0.88, height * 0.16, 0, width * 0.88, height * 0.16, Math.max(width, height) * 0.62);
+    auroraB.addColorStop(0, 'rgba(126, 67, 105, 0.13)');
+    auroraB.addColorStop(1, 'rgba(126, 67, 105, 0)');
+    ctx.fillStyle = auroraB;
+    ctx.fillRect(0, 0, width, height);
+  }
 
   const bounds = visibleBounds();
   // Stable world-anchored pixel grid. Each 256x256 tile is rasterized once
@@ -149,6 +171,7 @@ function draw() {
   const rightWorld = camera.x + width / (2 * camera.zoom);
   const bottomWorld = camera.y + height / (2 * camera.zoom);
   const tileWorldSize = LAND_TILE_CELLS * cellWorld;
+  const themeCacheKey = winterTheme ? 'winter' : 'standard';
   const minTileX = Math.max(0, Math.floor(leftWorld / tileWorldSize));
   const minTileY = Math.max(0, Math.floor(topWorld / tileWorldSize));
   const maxTileX = Math.min(Math.ceil(WORLD_SIZE / tileWorldSize) - 1, Math.floor(rightWorld / tileWorldSize));
@@ -158,7 +181,7 @@ function draw() {
 
   for (let ty = minTileY; ty <= maxTileY; ty++) {
     for (let tx = minTileX; tx <= maxTileX; tx++) {
-      const key = `${cellWorld}:${tx}:${ty}`;
+      const key = `${themeCacheKey}:${cellWorld}:${tx}:${ty}`;
       let tile = landTileCache.get(key);
       if (!tile) {
         const tileCanvas = document.createElement('canvas');
@@ -170,7 +193,7 @@ function draw() {
         const tileMaxX = tileMinX + tileWorldSize;
         const tileMaxY = tileMinY + tileWorldSize;
         tileCtx.setTransform(1 / cellWorld, 0, 0, 1 / cellWorld, -tileMinX / cellWorld, -tileMinY / cellWorld);
-        tileCtx.fillStyle = '#f7f8f3';
+        tileCtx.fillStyle = winterTheme ? '#e8f1f4' : '#f7f8f3';
         for (const item of landPaths) {
           if (item.maxX < tileMinX || item.minX > tileMaxX || item.maxY < tileMinY || item.minY > tileMaxY) continue;
           tileCtx.fill(item.path);
@@ -597,7 +620,7 @@ function showFeatureTab(tab){
   const list=document.getElementById('postList');(featureData.posts||[]).forEach(p=>{const r=document.createElement('div');r.className='feature-row';r.innerHTML=`<img src="${p.image}"><span><b>${escapeFeature(p.title)}</b><small>${escapeFeature(p.author)} · ${escapeFeature(p.description||'')}</small></span>`;const b=document.createElement('button');b.textContent='Şablonlarıma ekle';b.onclick=async()=>{try{await featureApi('/api/posts/'+p.id+'/add-template','POST',{x:Math.floor(camera.x),y:Math.floor(camera.y)});toast('Şablonlarına eklendi.');await loadFeatures();}catch(e){toast(e.message);}};r.append(b);list.append(r);});
  }else if(tab==='settings'){
   v.innerHTML=`<h3>Görünüm</h3><label>Arayüz teması<select id="themeChoice"><option value="newyear">🎄 Yılbaşı 2027</option><option value="mint">Mint</option><option value="dark">Koyu</option><option value="ocean">Okyanus</option><option value="sunset">Gün batımı</option></select></label><label class="template-overlay-setting"><input id="templateOverlayChoice" type="checkbox" ${templateOverlayVisible?'checked':''}> Şablonları normal modda göster</label><p>Tema ve şablon görünümü bu cihazda saklanır.</p>`;
-  const sel=document.getElementById('themeChoice');sel.value=localStorage.getItem('pixel-theme')||'newyear';sel.onchange=()=>{document.body.dataset.theme=sel.value;localStorage.setItem('pixel-theme',sel.value);localStorage.setItem('pixel-theme-version','1');};document.getElementById('templateOverlayChoice').onchange=e=>{templateOverlayVisible=e.target.checked;localStorage.setItem('pixel-template-overlay',templateOverlayVisible?'on':'off');draw();};
+  const sel=document.getElementById('themeChoice');sel.value=localStorage.getItem('pixel-theme')||'newyear';sel.onchange=()=>{document.body.dataset.theme=sel.value;localStorage.setItem('pixel-theme',sel.value);localStorage.setItem('pixel-theme-version','1');draw();};document.getElementById('templateOverlayChoice').onchange=e=>{templateOverlayVisible=e.target.checked;localStorage.setItem('pixel-template-overlay',templateOverlayVisible?'on':'off');draw();};
  }else if(tab==='staff'){
   v.innerHTML=`<h3>Yetki yönetimi</h3><label>Kullanıcı adı<input id="staffName"></label><label>Rol<select id="staffRole"><option value="player">Oyuncu</option><option value="moderator">Moderatör</option><option value="admin">Admin</option></select></label><button id="staffSave">Yetkiyi kaydet</button><hr><label>Banlanacak kullanıcı<input id="banName"></label><button id="banUser">Kalıcı ban</button><button id="unbanUser">Banı kaldır</button>`;
   document.getElementById('staffSave').onclick=async()=>{try{await featureApi('/api/owner/role','POST',{username:document.getElementById('staffName').value,role:document.getElementById('staffRole').value});toast('Yetki güncellendi.');}catch(e){toast(e.message);}};

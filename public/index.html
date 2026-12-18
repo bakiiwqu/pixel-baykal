@@ -6,14 +6,13 @@
   <meta name="theme-color" content="#10243f">
   <meta name="description" content="PixelBaykal: Gerçek dünya haritasını herkesle birlikte piksellerle boya.">
   <title>PixelBaykal | Dünya senin tuvalin</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231f747b'/%3E%3Cpath d='M15 15h15v15H15zm19 0h15v15H34zM15 34h15v15H15zm19 0h15v15H34z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/style.css?v=7.8.0">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%239e263c'/%3E%3Cpath d='M15 15h15v15H15zm19 0h15v15H34zM15 34h15v15H15zm19 0h15v15H34z' fill='white'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css?v=7.11.0">
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="/" aria-label="PixelBaykal ana sayfa">
-      <span class="brand-mark"><i></i><i></i><i></i><i></i></span>
-      <span class="brand-name">PIXEL<span>BAYKAL</span><small>PIXEL WORLD</small></span>
+      <img class="brand-logo" src="/pixelbaykal-logo.png" alt="PixelBaykal">
     </a>
     <div class="live-stats" aria-live="polite">
       <span class="live-dot" id="serverDot"></span>
@@ -26,30 +25,38 @@
       <span id="playerNameLabel">Giriş yap</span><span class="chevron">⌄</span>
     </button>
     <div class="energy-widget" title="2 saniyede +1 enerji · Her piksel -0,5">
-      <div class="energy-top"><span>ENERJİ</span><b id="energyValue">500 / 500</b></div>
+      <div class="energy-top"><span>ENERJİ <i class="holiday-mini" aria-hidden="true">🍪</i></span><b id="energyValue">500 / 500</b></div>
       <div class="energy-track"><i id="energyFill"></i></div>
     </div>
   </header>
 
   <main id="mapStage">
     <canvas id="world" aria-label="PixelBaykal dünya haritası"></canvas>
-    <div class="map-status"><span class="live-dot"></span><span>CANLI DÜNYA</span><i></i><span id="coordinates">0°, 0°</span></div>
+    <div class="map-status"><span class="live-dot"></span><span>CANLI DÜNYA</span><span class="map-holiday-snowman" aria-hidden="true">☃️</span><i></i><span id="coordinates">0°, 0°</span></div>
     <div class="zoom-controls" aria-label="Harita kontrolleri">
       <button id="zoomIn" aria-label="Yakınlaştır">+</button>
       <button id="zoomOut" aria-label="Uzaklaştır">−</button>
       <button id="centerMap" aria-label="Dünyayı ortala">⌖</button>
     </div>
     <div class="map-hint" id="mapHint">Renk seç · Karaya dokun · Pikselin dünyada!</div>
-    <div class="holiday-banner" aria-label="Yeni yıl teması"><span>✦</span> 2027 MUTLU YILLAR <span>❄</span><small>PIXELBAYKAL WINTER FEST</small><span>✦</span></div>
+    <div class="holiday-banner" role="note" aria-label="PixelBaykal Winter Fest 2027">
+      <span class="holiday-flare" aria-hidden="true">✦</span>
+      <div class="holiday-copy">
+        <small>PIXELBAYKAL PRESENTS</small>
+        <strong>WINTER <em>FEST</em> <i>2027</i></strong>
+        <span>❄ YENİ YIL ETKİNLİĞİ ❄</span>
+      </div>
+      <span class="holiday-flare" aria-hidden="true">✦</span>
+    </div>
 
     <section id="palettePanel" class="floating-panel palette-panel" aria-label="Renk paleti">
-      <div class="panel-head compact-head"><div><strong>Renk paleti</strong><small>Bir renk seç, sonra haritada karaya dokun.</small></div><button class="close-panel" data-close="palettePanel" aria-label="Paleti kapat">×</button></div>
+      <div class="panel-head compact-head"><div><strong>Renk paleti <i class="holiday-mini" aria-hidden="true">🍪</i></strong><small>Bir renk seç, sonra haritada karaya dokun.</small></div><button class="close-panel" data-close="palettePanel" aria-label="Paleti kapat">×</button></div>
       <div id="palette" class="palette"></div>
       <div class="palette-footer"><span>SEÇİLİ RENK</span><b id="selectedHex">#FFFFFF</b><span id="selectedColor" class="selected-color"></span></div>
     </section>
 
     <aside id="chatPanel" class="floating-panel side-panel chat-panel">
-      <div class="panel-head"><div><strong>Global sohbet</strong><small><span class="live-dot"></span> Herkesle konuş</small></div><button class="close-panel" data-close="chatPanel" aria-label="Sohbeti kapat">×</button></div>
+      <div class="panel-head"><div><strong>Global sohbet <i class="holiday-mini" aria-hidden="true">☃️</i></strong><small><span class="live-dot"></span> Herkesle konuş</small></div><button class="close-panel" data-close="chatPanel" aria-label="Sohbeti kapat">×</button></div>
       <div id="chatMessages" class="chat-messages"><div class="system-message">PixelBaykal'a hoş geldin! 🌍</div></div>
       <div id="replyPreview" class="reply-preview" hidden></div>
       <form id="chatForm" class="chat-form"><input id="chatInput" maxlength="180" placeholder="Mesajını yaz..." autocomplete="off"><button aria-label="Gönder">➤</button></form>
@@ -57,15 +64,15 @@
     </aside>
 
     <aside id="leaderPanel" class="floating-panel side-panel leader-panel">
-      <div class="panel-head"><div><strong>Pixel liderleri</strong><small>En çok piksel yerleştirenler</small></div><button class="close-panel" data-close="leaderPanel" aria-label="Liderleri kapat">×</button></div>
+      <div class="panel-head"><div><strong>Pixel liderleri <i class="holiday-mini" aria-hidden="true">🎁</i></strong><small>En çok piksel yerleştirenler</small></div><button class="close-panel" data-close="leaderPanel" aria-label="Liderleri kapat">×</button></div>
       <div id="leaderboard" class="leaderboard"><div class="system-message">Liderlik tablosu yükleniyor…</div></div>
     </aside>
 
     <nav class="bottom-dock" aria-label="Ana araçlar">
-      <button id="paletteToggle" class="dock-button" aria-label="Renkleri aç"><span class="dock-color" id="dockColor"></span><small>Renk</small></button>
-      <button id="chatToggle" class="dock-button" aria-label="Sohbeti aç"><span class="dock-icon">▤<i id="chatUnread" hidden></i></span><small>Sohbet</small></button>
-      <button id="leaderToggle" class="dock-button" aria-label="Liderlik tablosunu aç"><span class="dock-icon">♛</span><small>Liderler</small></button>
-      <button id="pencilToggle" class="dock-button" aria-label="Kalem modunu aç"><span class="dock-icon">✎</span><small>Kalem</small></button><div id="paintModeMenu" class="paint-mode-menu" hidden><button data-paint-mode="normal">Normal</button><button data-paint-mode="template">Şablon</button></div>
+      <button id="paletteToggle" class="dock-button holiday-dock" aria-label="Renkleri aç"><span class="dock-color" id="dockColor"></span><small>Renk</small></button>
+      <button id="chatToggle" class="dock-button holiday-dock" aria-label="Sohbeti aç"><span class="dock-icon">▤<i id="chatUnread" hidden></i></span><small>Sohbet</small></button>
+      <button id="leaderToggle" class="dock-button holiday-dock" aria-label="Liderlik tablosunu aç"><span class="dock-icon">♛</span><small>Liderler</small></button>
+      <button id="pencilToggle" class="dock-button holiday-dock" aria-label="Kalem modunu aç"><span class="dock-icon">✎</span><small>Kalem</small></button><div id="paintModeMenu" class="paint-mode-menu" hidden><button data-paint-mode="normal">Normal</button><button data-paint-mode="template">Şablon</button></div>
     </nav>
     <div id="brushControl" class="brush-control">
       <div id="brushPicker" class="brush-picker" aria-label="Fırça boyutu" hidden>
@@ -79,7 +86,7 @@
 
   <div id="profileModal" class="modal hidden">
     <section class="modal-card profile-card">
-      <button class="modal-close" data-close="profileModal" aria-label="Kapat">×</button><nav class="profile-tabs" aria-label="Profil menüsü"><button data-profile-tab="profile" class="active">Profil</button><button data-profile-tab="statistics">İstatistikler</button><button data-profile-tab="clans">Klanlar</button><button data-profile-tab="posts">Gönderiler</button><button data-profile-tab="templates">Şablonlar</button><button data-profile-tab="settings">Ayarlar</button><button id="staffProfileTab" data-profile-tab="staff" hidden>Yetkiler</button></nav>
+      <button class="modal-close" data-close="profileModal" aria-label="Kapat">×</button><div class="profile-holiday-garland" aria-hidden="true">🎄　❄️　🍬　⭐　🍪　❄️　🎄</div><nav class="profile-tabs" aria-label="Profil menüsü"><button data-profile-tab="profile" class="active">Profil</button><button data-profile-tab="statistics">İstatistikler</button><button data-profile-tab="clans">Klanlar</button><button data-profile-tab="posts">Gönderiler</button><button data-profile-tab="templates">Şablonlar</button><button data-profile-tab="settings">Ayarlar</button><button id="staffProfileTab" data-profile-tab="staff" hidden>Yetkiler</button></nav>
       <div id="profileMainContent">
       <div id="profileBannerPreview" class="profile-banner"><label for="bannerInput" class="banner-edit">Banner değiştir</label><input id="bannerInput" type="file" accept="image/png,image/jpeg,image/webp" hidden></div>
       <div class="profile-avatar-wrap"><img id="profileAvatarPreview" alt="Profil fotoğrafı" hidden><span id="profileAvatarLetter">?</span><label id="avatarEdit" for="avatarInput" class="avatar-edit" title="Profil fotoğrafını değiştir">＋</label><input id="avatarInput" type="file" accept="image/png,image/jpeg,image/webp" hidden></div>
@@ -121,6 +128,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/socket.io/socket.io.js"></script>
   <script src="/land-data.js?v=6.8.0"></script>
-  <script src="/app.js?v=7.8.0"></script>
+  <script src="/app.js?v=7.11.0"></script>
 </body>
 </html>

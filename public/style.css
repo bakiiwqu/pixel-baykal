@@ -508,3 +508,7 @@ body[data-theme="newyear"] .chat-form button::after{content:"🎄";position:abso
 .brand-mark,.brand-name{display:none!important}
 @media(max-width:600px){.brand-logo{width:100px;height:50px}}
 @media(max-width:360px){.brand-logo{width:88px;height:44px}}
+
+
+/* 7.12 mobile rendering efficiency */
+#world{touch-action:none;contain:strict}

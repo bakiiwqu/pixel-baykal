@@ -19,6 +19,10 @@ const COLORS = [
 
 let selectedColor = COLORS[0];
 let pixels = new Map();
+// Spatial index: draw only pixels in visible 256x256 world chunks.
+const PIXEL_CHUNK_SIZE = 256;
+const pixelChunks = new Map();
+let drawQueued = false;
 // Optimistic local pixels are rendered immediately, before the database write completes.
 const pendingOptimistic = new Map();
 let camera = { x: WORLD_SIZE / 2, y: WORLD_SIZE / 2, zoom: 0 };
@@ -127,6 +131,12 @@ function visibleBounds() {
 }
 
 function draw() {
+  if (drawQueued) return;
+  drawQueued = true;
+  requestAnimationFrame(() => { drawQueued = false; drawFrame(); });
+}
+
+function drawFrame() {
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (!width || !height || !camera.zoom) return;
@@ -228,10 +238,20 @@ function draw() {
   ctx.translate(width / 2 - camera.x * camera.zoom, height / 2 - camera.y * camera.zoom);
   ctx.scale(camera.zoom, camera.zoom);
   const pixelSize = camera.zoom < 1 ? 1 / camera.zoom : 1;
-  for (const pixel of pixels.values()) {
-    if (pixel.x < bounds.minX || pixel.x > bounds.maxX || pixel.y < bounds.minY || pixel.y > bounds.maxY) continue;
-    ctx.fillStyle = pixel.color;
-    ctx.fillRect(pixel.x, pixel.y, pixelSize, pixelSize);
+  const minCX = Math.floor(bounds.minX / PIXEL_CHUNK_SIZE);
+  const maxCX = Math.floor(bounds.maxX / PIXEL_CHUNK_SIZE);
+  const minCY = Math.floor(bounds.minY / PIXEL_CHUNK_SIZE);
+  const maxCY = Math.floor(bounds.maxY / PIXEL_CHUNK_SIZE);
+  for (let cy = minCY; cy <= maxCY; cy++) {
+    for (let cx = minCX; cx <= maxCX; cx++) {
+      const bucket = pixelChunks.get(`${cx}:${cy}`);
+      if (!bucket) continue;
+      for (const pixel of bucket.values()) {
+        if (pixel.x < bounds.minX || pixel.x > bounds.maxX || pixel.y < bounds.minY || pixel.y > bounds.maxY) continue;
+        ctx.fillStyle = pixel.color;
+        ctx.fillRect(pixel.x, pixel.y, pixelSize, pixelSize);
+      }
+    }
   }
   ctx.restore();
 
@@ -274,6 +294,17 @@ function addPixel(pixel) {
   const key = `${pixel.x},${pixel.y}`;
   pendingOptimistic.delete(key);
   pixels.set(key, pixel);
+  const chunkKey = `${Math.floor(pixel.x / PIXEL_CHUNK_SIZE)}:${Math.floor(pixel.y / PIXEL_CHUNK_SIZE)}`;
+  let bucket = pixelChunks.get(chunkKey);
+  if (!bucket) pixelChunks.set(chunkKey, bucket = new Map());
+  bucket.set(key, pixel);
+}
+function removePixel(x, y) {
+  const key = `${x},${y}`;
+  pixels.delete(key);
+  const chunkKey = `${Math.floor(x / PIXEL_CHUNK_SIZE)}:${Math.floor(y / PIXEL_CHUNK_SIZE)}`;
+  const bucket = pixelChunks.get(chunkKey);
+  if (bucket) { bucket.delete(key); if (!bucket.size) pixelChunks.delete(chunkKey); }
 }
 
 function placeAt(screenX, screenY) {
@@ -317,7 +348,7 @@ function placeAt(screenX, screenY) {
       if (!previous) newPixels++;
       const optimistic = { x, y, color, by: username || 'Sen', optimistic: true, requestId, at: now };
       pendingOptimistic.set(key, optimistic);
-      pixels.set(key, optimistic);
+      addPixel(optimistic);
       keys.push(key);
     }
   }
@@ -864,13 +895,14 @@ document.querySelectorAll('.modal').forEach(modal => modal.addEventListener('cli
 
 socket.on('world:init', data => {
   pixels.clear();
+  pixelChunks.clear();
   document.getElementById('pixelCount').textContent = Number(data.totalPixels || 0).toLocaleString('tr-TR');
 });
 socket.on('world:overview', list => { (list || []).forEach(addPixel); draw(); });
 socket.on('viewport:data', data => { (data.pixels || []).forEach(addPixel); draw(); });
 socket.on('pixel:placed', pixel => { addPixel(pixel); draw(); });
 socket.on('pixels:placed', list => { (list || []).forEach(addPixel); draw(); });
-socket.on('pixel:removed', point => { pixels.delete(`${point.x},${point.y}`); draw(); });
+socket.on('pixel:removed', point => { removePixel(point.x, point.y); draw(); });
 socket.on('pixel:accepted', data => {
   const pending=pendingPaints.get(data.requestId);if(pending)pendingPaints.delete(data.requestId);
   energy = Number(data.energy ?? Math.max(0, energy - 0.5)); energyUpdatedAt = Number(data.energyUpdatedAt || Date.now());
@@ -880,7 +912,7 @@ socket.on('pixel:accepted', data => {
 socket.on('pixel:rejected', data => {
   const pending=pendingPaints.get(data.requestId);
   if(pending){
-    for(const key of pending.keys){const optimistic=pendingOptimistic.get(key);if(optimistic?.requestId===data.requestId&&pixels.get(key)===optimistic){const previous=pending.previousPixels?.[key];if(previous)pixels.set(key,previous);else pixels.delete(key);pendingOptimistic.delete(key);}}
+    for(const key of pending.keys){const optimistic=pendingOptimistic.get(key);if(optimistic?.requestId===data.requestId&&pixels.get(key)===optimistic){const previous=pending.previousPixels?.[key];if(previous)addPixel(previous);else removePixel(optimistic.x,optimistic.y);pendingOptimistic.delete(key);}}
     pendingPaints.delete(data.requestId);
     if(account)account.pixelsPlaced=Math.max(0,Number(account.pixelsPlaced||0)-pending.count);
     const worldCount=document.getElementById('pixelCount');if(worldCount&&pending.newPixels)worldCount.textContent=Math.max(0,Number(worldCount.textContent.replace(/\./g,''))-pending.newPixels).toLocaleString('tr-TR');

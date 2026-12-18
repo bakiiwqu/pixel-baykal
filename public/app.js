@@ -657,7 +657,7 @@ function togglePanel(id) {
 document.getElementById('paletteToggle').addEventListener('click', () => togglePanel('palettePanel'));
 document.getElementById('chatToggle').addEventListener('click', () => togglePanel('chatPanel'));
 document.getElementById('leaderToggle').addEventListener('click', () => togglePanel('leaderPanel'));
-document.getElementById('pencilToggle').addEventListener('click', () => { pencilMode=!pencilMode; document.getElementById('pencilToggle').classList.toggle('active',pencilMode); document.getElementById('brushPicker').hidden=!pencilMode; document.getElementById('mapHint').textContent=pencilMode?'Kalem açık · Tek parmakla çiz, iki parmakla yakınlaştır':'Renk seç · Karaya dokun'; toast(pencilMode?'Kalem modu açıldı':'Kalem modu kapatıldı'); });
+document.getElementById('pencilToggle').addEventListener('click', () => { pencilMode=!pencilMode; document.getElementById('pencilToggle').classList.toggle('active',pencilMode); document.getElementById('mapHint').textContent=pencilMode?'Kalem açık · Tek parmakla çiz, iki parmakla yakınlaştır':'Renk seç · Karaya dokun'; toast(pencilMode?'Kalem modu açıldı':'Kalem modu kapatıldı'); });
 function showPaintModeMenu(){document.getElementById('paintModeMenu').hidden=false;}
 document.getElementById('pencilToggle').addEventListener('contextmenu',e=>{e.preventDefault();showPaintModeMenu();});
 document.getElementById('pencilToggle').addEventListener('touchstart',()=>{window.__pencilHold=setTimeout(showPaintModeMenu,550);},{passive:true});

@@ -127,9 +127,10 @@ function draw() {
   ctx.fillRect(0, 0, width, height);
 
   const bounds = visibleBounds();
-  // The coastline itself is rasterized on a coarse screen grid. Every landmass
-  // is therefore made from visible white square cells, not a smooth polygon.
-  const landCell = camera.zoom < 0.00008 ? 3 : (camera.zoom < 0.001 ? 2 : 1);
+  // The base map is a true grid of individual square land pixels.
+  // At world view each cell is deliberately large and separated by a tiny sea gap;
+  // as the player zooms in, cells become finer and finally align with canvas pixels.
+  const landCell = camera.zoom < 0.012 ? 7 : (camera.zoom < 0.035 ? 5 : (camera.zoom < 0.09 ? 3 : 1));
   const rw = Math.max(1, Math.ceil(width / landCell));
   const rh = Math.max(1, Math.ceil(height / landCell));
   if (!window._landRaster || window._landRaster.width !== rw || window._landRaster.height !== rh) {
@@ -137,10 +138,9 @@ function draw() {
     window._landRaster.width = rw;
     window._landRaster.height = rh;
   }
-  const landCtx = window._landRaster.getContext('2d');
+  const landCtx = window._landRaster.getContext('2d', { willReadFrequently: true });
   landCtx.setTransform(1, 0, 0, 1, 0, 0);
-  landCtx.fillStyle = '#9ce7e2';
-  landCtx.fillRect(0, 0, rw, rh);
+  landCtx.clearRect(0, 0, rw, rh);
   landCtx.save();
   landCtx.translate((width / 2 - camera.x * camera.zoom) / landCell,
                     (height / 2 - camera.y * camera.zoom) / landCell);
@@ -150,16 +150,27 @@ function draw() {
     if (item.maxX < bounds.minX || item.minX > bounds.maxX || item.maxY < bounds.minY || item.minY > bounds.maxY) continue;
     landCtx.fill(item.path);
   }
-  landCtx.fillStyle = '#9ce7e2';
+  // Inland lakes remain sea, not land pixels.
+  landCtx.globalCompositeOperation = 'destination-out';
   for (const item of lakePaths) {
     if (item.maxX < bounds.minX || item.minX > bounds.maxX || item.maxY < bounds.minY || item.minY > bounds.maxY) continue;
     landCtx.fill(item.path);
   }
   landCtx.restore();
-  ctx.save();
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(window._landRaster, 0, 0, rw, rh, 0, 0, width, height);
-  ctx.restore();
+
+  // Draw each occupied grid cell separately. The narrow gap makes the pixel grid
+  // visible even on a phone instead of allowing continents to read as flat shapes.
+  const landImage = landCtx.getImageData(0, 0, rw, rh);
+  const cellGap = landCell >= 5 ? 0.8 : (landCell >= 3 ? 0.45 : 0);
+  ctx.fillStyle = '#f7f8f3';
+  for (let gy = 0; gy < rh; gy++) {
+    for (let gx = 0; gx < rw; gx++) {
+      if (landImage.data[(gy * rw + gx) * 4 + 3] > 96) {
+        ctx.fillRect(gx * landCell + cellGap / 2, gy * landCell + cellGap / 2,
+                     Math.max(1, landCell - cellGap), Math.max(1, landCell - cellGap));
+      }
+    }
+  }
 
   // Pixels use world coordinates, so only this layer receives the camera transform.
   ctx.save();

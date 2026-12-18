@@ -50,7 +50,7 @@ The coastline and inland-water polygons are derived from GSHHG-compatible Basema
 Render servisinin Environment Variables bölümünde `DATABASE_URL` mutlaka Neon PostgreSQL bağlantı adresi olmalıdır. Bu değişken yoksa uygulama yerel dosya deposuna düşer; Render'ın geçici diskinde tutulan hesaplar yeniden dağıtımda kaybolabilir. Var olan `DATABASE_URL` değerini güncelleme sırasında değiştirmeyin ve Neon'daki `pixel_world_store` tablosunu silmeyin.
 
 
-## PixelBaykal 6.1
+## PixelBaykal 6.2
 
 - Energy: 500 maximum, 2 energy per placed pixel, +1 energy every 5 seconds.
 - Accounts connected from the same public IP share a server-side energy pool. Only a SHA-256 IP hash is stored; raw IP addresses are not saved in account records.

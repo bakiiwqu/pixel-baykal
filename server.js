@@ -635,13 +635,7 @@ io.on('connection', socket => {
       if(!account) return socket.emit('chat:error',{message:'Sohbet için giriş yapmalısın.'});
       const now=Date.now();
       if(!isOwner(account) && Number(account.banUntil||0)>now) return socket.emit('chat:error',{message:'Sohbet erişimin geçici olarak engellendi.'});
-      if(!isOwner(account) && Number(account.muteUntil||0)>now) {
-        account.muteAttempts=Number(account.muteAttempts||0)+1;
-        if(account.muteAttempts>=3){account.banUntil=now+24*60*60*1000;account.muteUntil=0;accounts[account.id]=account;await writeDocuments({'accounts.json':accounts});socket.emit('chat:error',{message:'Susturma sırasında spam devam ettiği için 24 saat uzaklaştırıldın.'});setTimeout(()=>socket.disconnect(true),150);}
-        else {accounts[account.id]=account;await writeDocuments({'accounts.json':accounts});socket.emit('chat:error',{message:`Susturuldun. ${Math.ceil((account.muteUntil-now)/1000)} saniye sonra tekrar deneyebilirsin.`});}
-        return;
-      }
-      if(Number(account.muteUntil||0)<=now) account.muteAttempts=0;
+      if(!isOwner(account) && Number(account.muteUntil||0)>now) return socket.emit('chat:error',{message:`Susturuldun. ${Math.ceil((account.muteUntil-now)/1000)} saniye sonra tekrar deneyebilirsin.`});
       const message=String(raw?.message ?? raw ?? '').replace(/[<>]/g,'').trim().slice(0,MAX_CHAT_LENGTH);
       if(!message) return;
       const history=recentChat.get(account.id)||[];
@@ -649,7 +643,7 @@ io.on('connection', socket => {
       if(!isOwner(account) && fresh.length>=5) {
         account.chatStrikes=Number(account.chatStrikes||0)+1;
         if(account.chatStrikes>=2) { account.banUntil=now+24*60*60*1000; account.muteUntil=0; }
-        else { account.muteUntil=now+60*1000; account.muteAttempts=0; }
+        else account.muteUntil=now+60*1000;
         accounts[account.id]=account;
         await writeDocuments({'accounts.json':accounts});
         socket.emit('chat:error',{message:account.banUntil?'Spam nedeniyle 24 saat uzaklaştırıldın.':'Spam nedeniyle 60 saniye susturuldun.'});

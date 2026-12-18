@@ -1,6 +1,6 @@
 {
   "name": "pixelbaykal",
-  "version": "6.1.0",
+  "version": "6.2.0",
   "private": true,
   "description": "PixelBaykal: piksel haritası, paylaşımlı enerji, fırça araçları ve topluluk moderasyonlu ortak tuval",
   "main": "server.js",

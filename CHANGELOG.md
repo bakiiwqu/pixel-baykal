@@ -1,6 +1,5 @@
-# PixelBaykal 7.13
+# PixelBaykal 7.14
 
-- Harita çiziminde boş piksel parçaları için yapılan on binlerce gereksiz tarama kaldırıldı; yalnızca dolu ve görünür parçalar işleniyor.
-- Çok uzaktan bakarken ekranda tek piksel bile etmeyen ayrıntıların tekrar tekrar çizilmesi durduruldu.
-- Yılbaşı arka plan gradyanı her karede yeniden oluşturulmak yerine önbelleğe alındı.
-- 7.11 logosu, mevcut özellikler ve Neon veritabanı bağlantı ayarları korundu.
+- Yılbaşı temasındaki hareketli kar yağışı katmanları tamamen kaldırıldı.
+- Noel süsleri, kardan adam simgesi ve diğer arayüz detayları korundu.
+- Önceki performans iyileştirmeleri, yeni logo ve Neon veritabanı ayarları korundu.

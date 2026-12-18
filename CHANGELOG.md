@@ -1,6 +1,5 @@
-# PixelBaykal 7.3
+# PixelBaykal 7.4
 
-- Fırça boyutu seçici harita ekranında sürekli görünür hale getirildi.
-- Fırça seçimi artık Kalem modunun açılıp kapanmasına bağlı değil.
-- Mobil ekranda fırça menüsü alt araç çubuğunun üstüne taşındı.
-- 7.2 profil görüntüleme ve 7.1 Owner ayrıcalıkları korundu.
+- Fırça boyutu seçici mobil ve masaüstünde sürekli görünür olacak şekilde sabitlendi.
+- Katman sırası yükseltildi; harita alanı ve alt araç çubuğunun arkasında kalması engellendi.
+- Stil önbelleği sürümü yenilendi.

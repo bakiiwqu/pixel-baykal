@@ -49,6 +49,8 @@ let pinchState = null;
 let lastConnectionToast = 0;
 let restoreTimer = null;
 let restoring = false;
+let pendingPaints = new Map();
+let activeProfileTab = 'templates';
 
 function toast(message) {
   const element = document.getElementById('toast');
@@ -264,7 +266,7 @@ function placeAt(screenX, screenY) {
     return;
   }
   const cell = `${point.x},${point.y}`;
-  if (cell === lastPencilCell && Date.now() - lastPencilSentAt < 70) return;
+  if (cell === lastPencilCell && Date.now() - lastPencilSentAt < 25) return;
   lastPencilCell = cell; lastPencilSentAt = Date.now();
   let color=selectedColor;
   if(templateMode && activeTemplate && templateImage?.complete){
@@ -277,19 +279,37 @@ function placeAt(screenX, screenY) {
   // but the player should never wait for PostgreSQL before seeing the brush stroke.
   const half = Math.floor(brushSize / 2);
   const now = Date.now();
+  const requestId = `${now.toString(36)}-${Math.random().toString(36).slice(2,9)}`;
+  const keys = [];
+  const previousPixels = {};
+  let newPixels = 0;
   for (let dy = -half; dy <= half; dy++) {
     for (let dx = -half; dx <= half; dx++) {
       const x = point.x + dx, y = point.y + dy;
       if (x < 0 || y < 0 || x >= WORLD_SIZE || y >= WORLD_SIZE) continue;
       if (typeof isLandWorld === 'function' && !isLandWorld(x, y, WORLD_SIZE)) continue;
-      const optimistic = { x, y, color, by: username || 'Sen', optimistic: true, at: now };
       const key = `${x},${y}`;
+      const previous = pixels.get(key) || null;
+      previousPixels[key] = previous;
+      if (!previous) newPixels++;
+      const optimistic = { x, y, color, by: username || 'Sen', optimistic: true, requestId, at: now };
       pendingOptimistic.set(key, optimistic);
       pixels.set(key, optimistic);
+      keys.push(key);
     }
   }
+  pendingPaints.set(requestId, { keys, previousPixels, count: keys.length, newPixels });
+  if (account && keys.length) {
+    account.pixelsPlaced = Number(account.pixelsPlaced || 0) + keys.length;
+    account.level = Math.floor(account.pixelsPlaced / 100) + 1;
+    updateBrushOptions();
+    const stat = document.getElementById('profileStats');
+    if (stat && !document.getElementById('profileFeatureContent')?.hidden) stat.querySelectorAll('strong')[0]?.replaceChildren(document.createTextNode(account.pixelsPlaced.toLocaleString('tr-TR')));
+  }
+  const worldCount = document.getElementById('pixelCount');
+  if (worldCount && newPixels) worldCount.textContent = (Number(worldCount.textContent.replace(/\./g,'')) + newPixels).toLocaleString('tr-TR');
   draw();
-  socket.emit('pixel:place', { x: point.x, y: point.y, color, brushSize });
+  socket.emit('pixel:place', { x: point.x, y: point.y, color, brushSize, requestId });
 }
 
 function updateEnergyUI() {
@@ -343,6 +363,7 @@ function setAccount(nextAccount) {
   document.getElementById('ownerBadge').hidden=!(account && ['owner','admin','moderator'].includes(account.role));
   document.getElementById('ownerBadge').textContent=account?.owner?'✦ OWNER':account?.role==='admin'?'✦ ADMIN':account?.role==='moderator'?'✦ MOD':'✦';
   document.getElementById('ownerGallery').hidden=!(account && ['owner','admin','moderator'].includes(account.role));
+  document.getElementById('staffProfileTab').hidden=!(account?.owner);
   if(document.getElementById('fontInput')) document.getElementById('fontInput').value=account?.font||'default';
   if(document.getElementById('frameInput')) document.getElementById('frameInput').value=account?.frame||'none';
   if(document.getElementById('profileBackgroundInput')) document.getElementById('profileBackgroundInput').value=account?.profileBackground||'mint';
@@ -547,13 +568,20 @@ function featureImage(file,max=512){
 }
 function renderFeatures(){
  const root=document.getElementById('featureContent'); if(!root)return;
- const templates=featureData.templates||[],clans=featureData.clans||[],posts=featureData.posts||[];
- root.innerHTML=`<div class="feature-tabs"><button data-ft="templates">Şablonlar</button><button data-ft="clans">Klanlar</button><button data-ft="posts">Gönderiler</button><button data-ft="settings">Ayarlar</button>${account?.owner?'<button data-ft="staff">Yetkiler</button>':''}</div><div id="featureView"></div>`;
- root.querySelectorAll('[data-ft]').forEach(b=>b.onclick=()=>showFeatureTab(b.dataset.ft)); showFeatureTab('templates');
+ root.innerHTML='<div id="featureView"></div>';
+ showFeatureTab(activeProfileTab);
 }
 function showFeatureTab(tab){
  const v=document.getElementById('featureView');if(!v)return;
- if(tab==='templates'){
+ if(tab==='statistics'){
+  v.innerHTML='<h3>İstatistikler</h3><p>Hesabının gerçek ilerleme verileri.</p><div id="detailedStats" class="detailed-stats"><div class="stats-loading">İstatistikler yükleniyor…</div></div>';
+  fetch('/api/profile/'+encodeURIComponent(username)).then(r=>r.json()).then(data=>{
+   if(!data.profile)throw new Error('İstatistikler alınamadı.');
+   const p=data.profile,root=document.getElementById('detailedStats');if(!root)return;
+   const cards=[['PİKSEL',Number(p.pixelsPlaced||0).toLocaleString('tr-TR')],['SEVİYE',String(p.level||1)],['SIRALAMA',p.rank?`#${p.rank}`:'—'],['ŞABLON',String(p.templatesCount||0)],['DÜNYADAKİ PİKSEL',Number(p.worldTotalPixels||0).toLocaleString('tr-TR')],['KLAN',p.clan||'Yok'],['ROL',p.role==='owner'?'OWNER':p.role==='admin'?'ADMIN':p.role==='moderator'?'MOD':'OYUNCU'],['KATILIM',p.createdAt?new Date(p.createdAt).toLocaleDateString('tr-TR'):'—']];
+   root.innerHTML=cards.map(([k,val])=>`<div class="detailed-stat"><small>${escapeFeature(k)}</small><strong>${escapeFeature(val)}</strong></div>`).join('');
+  }).catch(e=>{const root=document.getElementById('detailedStats');if(root)root.textContent=e.message;});
+ }else if(tab==='templates'){
   v.innerHTML=`<h3>Şablonlarım</h3><p>Görseli seçtiğinde doğrudan haritaya geçersin. Parmağınla sürükleyerek taşı, iki parmağınla yakınlaştırıp küçülterek boyutlandır. Bitirince Tamam'a bas.</p><label>Şablon adı<input id="tplName" placeholder="Şablon adı" maxlength="32"></label><label>Galeriden görsel seç<input id="tplFile" type="file" accept="image/png,image/jpeg,image/webp"></label><label class="template-overlay-setting"><input id="tplOverlayVisible" type="checkbox" ${templateOverlayVisible?'checked':''}> Şablonu normal modda da haritada göster</label><div id="tplList"></div>`;
   document.getElementById('tplOverlayVisible').onchange=e=>{templateOverlayVisible=e.target.checked;localStorage.setItem('pixel-template-overlay',templateOverlayVisible?'on':'off');draw();};
   const list=document.getElementById('tplList');(featureData.templates||[]).forEach(t=>{const row=document.createElement('div');row.className='feature-row';row.innerHTML=`<img src="${t.image}"><span>${escapeFeature(t.name)}<small>${t.x}, ${t.y} · ${t.width}×${t.height}</small></span>`;const use=document.createElement('button');use.textContent='Seç';use.onclick=()=>activateTemplate(t,false);const move=document.createElement('button');move.textContent='Düzenle';move.onclick=()=>activateTemplate(t,true);const del=document.createElement('button');del.textContent='Sil';del.onclick=async()=>{await featureApi('/api/templates/'+t.id,'DELETE');if(activeTemplate?.id===t.id){activeTemplate=null;templateImage=null;localStorage.removeItem('pixel-active-template');draw();}await loadFeatures();showFeatureTab('templates');};row.append(use,move,del);list.append(row);});
@@ -581,13 +609,22 @@ function escapeFeature(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp
 function activateTemplate(t,adjust=false,focusTurkey=false){
  activeTemplate={...t};localStorage.setItem('pixel-active-template',t.id);templateMode=false;templateMoveMode=Boolean(adjust);templateImage=new Image();templateImage.onload=draw;templateImage.src=t.image;
  if(focusTurkey){camera.x=(35+180)/360*WORLD_SIZE;camera.y=mapY(39);camera.zoom=Math.max(camera.zoom,0.35);}
- document.getElementById('featureModal').classList.add('hidden');document.getElementById('templateEditorBar').hidden=!templateMoveMode;draw();requestViewport();
+ closeModal('profileModal');document.getElementById('templateEditorBar').hidden=!templateMoveMode;draw();requestViewport();
  if(adjust)toast('Tek parmakla taşı, iki parmakla boyutlandır.');else toast('Şablon seçildi. Kalem menüsünden Şablon modunu açabilirsin.');
 }
 
 document.getElementById('profileButton').addEventListener('click', () => document.getElementById('profileModal').classList.remove('hidden'));
 document.getElementById('templateEditorDone').addEventListener('click',async()=>{if(!activeTemplate)return;try{await featureApi('/api/templates/'+activeTemplate.id,'PUT',{x:activeTemplate.x,y:activeTemplate.y,width:activeTemplate.width,height:activeTemplate.height});templateMoveMode=false;templateDrag=null;templateAdjustPinch=null;document.getElementById('templateEditorBar').hidden=true;templateOverlayVisible=true;localStorage.setItem('pixel-template-overlay','on');draw();toast('Şablon konumu ve boyutu kaydedildi.');}catch(e){toast(e.message);}});
-document.querySelectorAll('[data-profile-tab]').forEach(btn=>btn.addEventListener('click',()=>{const tab=btn.dataset.profileTab;if(tab==='profile'||tab==='statistics'){document.querySelectorAll('[data-profile-tab]').forEach(x=>x.classList.toggle('active',x===btn));if(tab==='statistics')document.getElementById('profileStats').scrollIntoView({behavior:'smooth',block:'center'});else document.querySelector('.profile-card').scrollTo({top:0,behavior:'smooth'});return;}if(!isLoggedIn){openAuth();return;}document.getElementById('profileModal').classList.add('hidden');document.getElementById('featureModal').classList.remove('hidden');loadFeatures().then(()=>showFeatureTab(tab));}));
+document.querySelectorAll('[data-profile-tab]').forEach(btn=>btn.addEventListener('click',async()=>{
+ const tab=btn.dataset.profileTab;
+ if(tab!=='profile'&&!isLoggedIn){openAuth();return;}
+ document.querySelectorAll('[data-profile-tab]').forEach(x=>x.classList.toggle('active',x===btn));
+ const main=document.getElementById('profileMainContent'),extra=document.getElementById('profileFeatureContent');
+ if(tab==='profile'){main.hidden=false;extra.hidden=true;document.querySelector('.profile-card').scrollTo({top:0,behavior:'smooth'});return;}
+ main.hidden=true;extra.hidden=false;activeProfileTab=tab;extra.scrollTop=0;
+ if(tab==='statistics'){showFeatureTab('statistics');return;}
+ await loadFeatures();showFeatureTab(tab);
+}));
 document.getElementById('avatarInput').addEventListener('change', async event => {
   const file = event.target.files?.[0];
   if (!file) return;
@@ -760,7 +797,10 @@ canvas.addEventListener('pointerdown',event=>{
     else if(pointerMap.size===2){templateDrag=null;const pts=[...pointerMap.values()];templateAdjustPinch={distance:Math.max(1,pointerDistance(pts[0],pts[1])),width:activeTemplate.width,height:activeTemplate.height,centerX:activeTemplate.x+activeTemplate.width/2,centerY:activeTemplate.y+activeTemplate.height/2};}
     return;
   }
-  if(pointerMap.size===1){panState={id:event.pointerId,startX:event.clientX,startY:event.clientY,lastX:event.clientX,lastY:event.clientY,moved:false,painting:false};pinchState=null;}
+  if(pointerMap.size===1){
+    panState={id:event.pointerId,startX:event.clientX,startY:event.clientY,lastX:event.clientX,lastY:event.clientY,moved:Boolean(pencilMode),painting:Boolean(pencilMode)};pinchState=null;
+    if(pencilMode){const r=canvas.getBoundingClientRect();placeAt(event.clientX-r.left,event.clientY-r.top);}
+  }
   else if(pointerMap.size===2){drawCancelled=true;const points=[...pointerMap.values()];const rect=canvas.getBoundingClientRect();const cx=(points[0].x+points[1].x)/2-rect.left,cy=(points[0].y+points[1].y)/2-rect.top;pinchState={distance:Math.max(1,pointerDistance(points[0],points[1])),zoom:camera.zoom,anchor:screenToWorld(cx,cy),moved:true};panState=null;}
 });
 canvas.addEventListener('pointermove',event=>{
@@ -806,20 +846,27 @@ socket.on('world:init', data => {
 socket.on('world:overview', list => { (list || []).forEach(addPixel); draw(); });
 socket.on('viewport:data', data => { (data.pixels || []).forEach(addPixel); draw(); });
 socket.on('pixel:placed', pixel => { addPixel(pixel); draw(); });
+socket.on('pixels:placed', list => { (list || []).forEach(addPixel); draw(); });
 socket.on('pixel:removed', point => { pixels.delete(`${point.x},${point.y}`); draw(); });
 socket.on('pixel:accepted', data => {
-  energy = Number(data.energy ?? Math.max(0, energy - 0.5)); energyUpdatedAt = Number(data.energyUpdatedAt || Date.now()); if(account){account.pixelsPlaced=Number(account.pixelsPlaced||0)+Number(data.placed||1);account.brushSize=Number(data.brushSize||1);updateBrushOptions();} updateEnergyUI();
+  const pending=pendingPaints.get(data.requestId);if(pending)pendingPaints.delete(data.requestId);
+  energy = Number(data.energy ?? Math.max(0, energy - 0.5)); energyUpdatedAt = Number(data.energyUpdatedAt || Date.now());
+  if(account){account.pixelsPlaced=Math.max(Number(account.pixelsPlaced||0),Number(data.pixelsPlaced||0));account.level=Math.floor(account.pixelsPlaced/100)+1;account.brushSize=Number(data.brushSize||1);updateBrushOptions();}
+  updateEnergyUI();
 });
 socket.on('pixel:rejected', data => {
-  // Roll back only pixels that are still optimistic; confirmed pixels stay visible.
-  for (const [key, optimistic] of pendingOptimistic) {
-    if (pixels.get(key) === optimistic) pixels.delete(key);
+  const pending=pendingPaints.get(data.requestId);
+  if(pending){
+    for(const key of pending.keys){const optimistic=pendingOptimistic.get(key);if(optimistic?.requestId===data.requestId&&pixels.get(key)===optimistic){const previous=pending.previousPixels?.[key];if(previous)pixels.set(key,previous);else pixels.delete(key);pendingOptimistic.delete(key);}}
+    pendingPaints.delete(data.requestId);
+    if(account)account.pixelsPlaced=Math.max(0,Number(account.pixelsPlaced||0)-pending.count);
+    const worldCount=document.getElementById('pixelCount');if(worldCount&&pending.newPixels)worldCount.textContent=Math.max(0,Number(worldCount.textContent.replace(/\./g,''))-pending.newPixels).toLocaleString('tr-TR');
+    updateBrushOptions();
   }
-  pendingOptimistic.clear();
   draw();
   if (Number.isFinite(Number(data.energy))) { energy = Number(data.energy); energyUpdatedAt = Date.now(); updateEnergyUI(); }
   if (data.reason === 'auth') openAuth();
-  toast(data.message || 'Piksel yerleştirilemedi.');
+  if(data.reason!=='rate')toast(data.message || 'Piksel yerleştirilemedi.');
 });
 socket.on('world:stats', data => {
   document.getElementById('onlineCount').textContent = Number(data.onlinePlayers || 0).toLocaleString('tr-TR');

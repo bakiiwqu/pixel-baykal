@@ -7,7 +7,7 @@
   <meta name="description" content="PixelBaykal: Gerçek dünya haritasını herkesle birlikte piksellerle boya.">
   <title>PixelBaykal | Dünya senin tuvalin</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231f747b'/%3E%3Cpath d='M15 15h15v15H15zm19 0h15v15H34zM15 34h15v15H15zm19 0h15v15H34z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/style.css?v=7.4.0">
+  <link rel="stylesheet" href="/style.css?v=7.8.0">
 </head>
 <body>
   <header class="topbar">
@@ -79,7 +79,8 @@
 
   <div id="profileModal" class="modal hidden">
     <section class="modal-card profile-card">
-      <button class="modal-close" data-close="profileModal" aria-label="Kapat">×</button><nav class="profile-tabs" aria-label="Profil menüsü"><button data-profile-tab="profile" class="active">Profil</button><button data-profile-tab="statistics">İstatistikler</button><button data-profile-tab="clans">Klanlar</button><button data-profile-tab="posts">Gönderiler</button><button data-profile-tab="templates">Şablonlar</button></nav>
+      <button class="modal-close" data-close="profileModal" aria-label="Kapat">×</button><nav class="profile-tabs" aria-label="Profil menüsü"><button data-profile-tab="profile" class="active">Profil</button><button data-profile-tab="statistics">İstatistikler</button><button data-profile-tab="clans">Klanlar</button><button data-profile-tab="posts">Gönderiler</button><button data-profile-tab="templates">Şablonlar</button><button data-profile-tab="settings">Ayarlar</button><button id="staffProfileTab" data-profile-tab="staff" hidden>Yetkiler</button></nav>
+      <div id="profileMainContent">
       <div id="profileBannerPreview" class="profile-banner"><label for="bannerInput" class="banner-edit">Banner değiştir</label><input id="bannerInput" type="file" accept="image/png,image/jpeg,image/webp" hidden></div>
       <div class="profile-avatar-wrap"><img id="profileAvatarPreview" alt="Profil fotoğrafı" hidden><span id="profileAvatarLetter">?</span><label id="avatarEdit" for="avatarInput" class="avatar-edit" title="Profil fotoğrafını değiştir">＋</label><input id="avatarInput" type="file" accept="image/png,image/jpeg,image/webp" hidden></div>
       <h2 id="profileTitle">PixelBaykal</h2><p id="profileSubtitle">Dünyada kendi izini bırak.</p><small id="profileUsername" class="profile-username"></small>
@@ -94,16 +95,14 @@
         <button class="primary-button" type="submit">Profili kaydet</button>
       </form>
       <div id="profileActions" class="profile-actions"></div>
+      </div>
+      <div id="profileFeatureContent" hidden><div id="featureContent"></div></div>
     </section>
   </div>
 
 
   <div id="publicProfileModal" class="modal hidden"><section class="modal-card public-profile-card"><button class="modal-close" data-close="publicProfileModal" aria-label="Kapat">×</button><div id="publicProfileBanner" class="public-profile-banner"></div><div class="public-profile-heading"><div id="publicProfileAvatar" class="public-profile-avatar">?</div><div><h2 id="publicProfileName">Oyuncu</h2><small id="publicProfileUsername"></small><span id="publicProfileRole" class="public-profile-role" hidden></span></div></div><p id="publicProfileBio" class="public-profile-bio"></p><div id="publicProfileStats" class="profile-stats"></div><small id="publicProfileJoined" class="public-profile-joined"></small></section></div>
 
-  <div id="featureModal" class="modal hidden"><section class="modal-card feature-card"><button class="modal-close" data-close="featureModal">×</button><h2>PixelBaykal Topluluk</h2><div id="featureContent"></div></section></div>
-  <div id="publicProfileModal" class="modal hidden"><section class="modal-card public-profile-card"><button class="modal-close" data-close="publicProfileModal" aria-label="Kapat">×</button><div id="publicProfileBanner" class="public-profile-banner"></div><div class="public-profile-heading"><div id="publicProfileAvatar" class="public-profile-avatar">?</div><div><h2 id="publicProfileName">Oyuncu</h2><small id="publicProfileUsername"></small><span id="publicProfileRole" class="public-profile-role" hidden></span></div></div><p id="publicProfileBio" class="public-profile-bio"></p><div id="publicProfileStats" class="profile-stats"></div><small id="publicProfileJoined" class="public-profile-joined"></small></section></div>
-
-  <div id="featureModal" class="modal hidden"><section class="modal-card feature-card"><button class="modal-close" data-close="featureModal">×</button><h2>PixelBaykal Topluluk</h2><div id="featureContent"></div></section></div>
   <div id="authModal" class="modal hidden">
     <form id="authForm" class="modal-card auth-card">
       <button type="button" class="modal-close" data-close="authModal" aria-label="Kapat">×</button>
@@ -122,6 +121,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/socket.io/socket.io.js"></script>
   <script src="/land-data.js?v=6.8.0"></script>
-  <script src="/app.js?v=6.8.0"></script>
+  <script src="/app.js?v=7.8.0"></script>
 </body>
 </html>

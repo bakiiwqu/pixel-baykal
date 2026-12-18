@@ -48,3 +48,16 @@ The coastline and inland-water polygons are derived from GSHHG-compatible Basema
 
 ### Kalıcı hesaplar için önemli
 Render servisinin Environment Variables bölümünde `DATABASE_URL` mutlaka Neon PostgreSQL bağlantı adresi olmalıdır. Bu değişken yoksa uygulama yerel dosya deposuna düşer; Render'ın geçici diskinde tutulan hesaplar yeniden dağıtımda kaybolabilir. Var olan `DATABASE_URL` değerini güncelleme sırasında değiştirmeyin ve Neon'daki `pixel_world_store` tablosunu silmeyin.
+
+
+## PixelBaykal 6.1
+
+- Energy: 500 maximum, 2 energy per placed pixel, +1 energy every 5 seconds.
+- Accounts connected from the same public IP share a server-side energy pool. Only a SHA-256 IP hash is stored; raw IP addresses are not saved in account records.
+- Brush sizes: 1x1 by default, 3x3 after 10,000 placements, 5x5 after 50,000 placements. Brush placement is validated cell-by-cell against land polygons on the server.
+- Two-finger pinch zoom cancels drawing for that gesture.
+- Chat supports replies and reports. Five messages within eight seconds trigger a 60-second mute; a repeated burst triggers a 24-hour suspension.
+- The account whose login username is `baki` is treated as Owner. Owner-only profile background and avatar frame presets are stored in the existing accounts document.
+- Existing Neon storage keys are retained. New `energy-pools.json` storage is added without dropping previous tables or documents.
+
+After deploying, keep the existing Render `DATABASE_URL` unchanged. The app uses the existing `pixel_world_store` table and adds a new JSONB key for shared energy pools.

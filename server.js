@@ -21,9 +21,9 @@ const io = new Server(server, {
 const PORT = Number(process.env.PORT || 3000);
 const WORLD_SIZE = 65536;
 const CHUNK_SIZE = 64;
-const ENERGY_MAX = 1000;
-const ENERGY_COST = 0.5;
-const ENERGY_REGEN_PER_SECOND = 1;
+const ENERGY_MAX = 500;
+const ENERGY_COST = 2;
+const ENERGY_REGEN_PER_SECOND = 0.2;
 const CHAT_COOLDOWN_MS = 1200;
 const MAX_CHAT_LENGTH = 180;
 const MAX_CHAT_HISTORY = 150;
@@ -34,6 +34,7 @@ const ACCOUNTS_FILE = path.join(DATA_DIR, 'accounts.json');
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 const REPORTS_FILE = path.join(DATA_DIR, 'reports.json');
 const CHAT_FILE = path.join(DATA_DIR, 'chat.json');
+const ENERGY_POOLS_FILE = path.join(DATA_DIR, 'energy-pools.json');
 const USE_DATABASE = Boolean(process.env.DATABASE_URL);
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -57,6 +58,9 @@ let accounts = readJson(ACCOUNTS_FILE, {});
 let sessions = readJson(SESSIONS_FILE, {});
 let reports = readJson(REPORTS_FILE, []);
 let chatMessages = readJson(CHAT_FILE, []);
+let energyPools = readJson(ENERGY_POOLS_FILE, {});
+const chatReports = [];
+const recentChat = new Map();
 let totalPixels = Object.keys(pixels).length;
 const chunks = new Map();
 const onlineAccounts = new Map();
@@ -124,6 +128,7 @@ function applyStoredDocuments(stored) {
   sessions = stored['sessions.json'] || sessions;
   reports = stored['reports.json'] || reports;
   chatMessages = stored['chat.json'] || chatMessages;
+  energyPools = stored['energy-pools.json'] || energyPools;
   totalPixels = Object.keys(pixels).length;
   rebuildChunks();
 }
@@ -166,13 +171,22 @@ function hashToken(token) { return crypto.createHash('sha256').update(token).dig
 function makeToken() { return crypto.randomBytes(32).toString('hex'); }
 function validUsername(name) { return /^[a-zA-Z0-9_]{3,18}$/.test(name); }
 function hashPassword(password, salt) { return crypto.scryptSync(password, salt, 64).toString('hex'); }
+function isOwner(account) { return Boolean(account && account.usernameLower === 'baki'); }
 function isAdmin(account) {
   const adminName = String(process.env.ADMIN_USERNAME || '').trim().toLowerCase();
-  return Boolean(adminName && account && account.usernameLower === adminName);
+  return isOwner(account) || Boolean(adminName && account && account.usernameLower === adminName);
+}
+function ipHash(ip) { return crypto.createHash('sha256').update(String(ip || 'unknown').replace(/^::ffff:/, '')).digest('hex'); }
+function bindEnergyGroup(account, ip) {
+  const key = ipHash(ip);
+  account.energyGroupHash = key;
+  if (!energyPools[key]) energyPools[key] = { energy: Math.min(ENERGY_MAX, Number(account.energy ?? ENERGY_MAX)), updatedAt: Number(account.energyUpdatedAt || Date.now()) };
+  return key;
 }
 function currentEnergy(account, now = Date.now()) {
-  const stored = Math.max(0, Math.min(ENERGY_MAX, Number(account.energy ?? ENERGY_MAX)));
-  const updated = Number(account.energyUpdatedAt || now);
+  const pool = account.energyGroupHash && energyPools[account.energyGroupHash];
+  const stored = Math.max(0, Math.min(ENERGY_MAX, Number(pool?.energy ?? account.energy ?? ENERGY_MAX)));
+  const updated = Number(pool?.updatedAt ?? account.energyUpdatedAt ?? now);
   return Math.min(ENERGY_MAX, stored + Math.max(0, now - updated) / 1000 * ENERGY_REGEN_PER_SECOND);
 }
 function publicAccount(account) {
@@ -186,8 +200,10 @@ function publicAccount(account) {
     bio: account.bio || '',
     nickname: account.nickname || account.username,
     energy: currentEnergy(account),
-    energyUpdatedAt: Number(account.energyUpdatedAt || Date.now()),
-    role: isAdmin(account) ? 'admin' : (account.role || 'player')
+    energyUpdatedAt: Number((account.energyGroupHash && energyPools[account.energyGroupHash]?.updatedAt) || account.energyUpdatedAt || Date.now()),
+    role: isOwner(account) ? 'owner' : (isAdmin(account) ? 'admin' : (account.role || 'player')),
+    owner: isOwner(account), font: account.font || 'default', frame: isOwner(account) ? (account.frame || 'none') : 'none', profileBackground: isOwner(account) ? (account.profileBackground || 'mint') : 'mint',
+    brushSize: Number(account.pixelsPlaced || 0) >= 50000 ? 5 : Number(account.pixelsPlaced || 0) >= 10000 ? 3 : 1, muteUntil: Number(account.muteUntil || 0)
   };
 }
 function accountFromToken(token) {
@@ -258,6 +274,7 @@ function requireAccount(req, res, next) {
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
   const account = accountFromToken(token);
   if (!account) return res.status(401).json({ ok: false, error: 'Oturum bulunamadı. Yeniden giriş yap.' });
+  if (!isOwner(account) && Number(account.banUntil || 0) > Date.now()) return res.status(403).json({ ok:false, error:'Hesabın geçici olarak uzaklaştırıldı.' });
   req.account = account;
   req.tokenHash = hashToken(token);
   next();
@@ -288,10 +305,11 @@ app.post('/api/register', authRateLimit, asyncRoute((req, res) => withMutation(a
   }
 
   const account = makeAccount(username, password);
+  bindEnergyGroup(account, req.ip || req.socket.remoteAddress);
   const session = makeSession(account);
   const nextAccounts = { ...accounts, [account.id]: account };
   const nextSessions = { ...sessions, [session.key]: session.value };
-  await writeDocuments({ 'accounts.json': nextAccounts, 'sessions.json': nextSessions });
+  await writeDocuments({ 'accounts.json': nextAccounts, 'sessions.json': nextSessions, 'energy-pools.json': energyPools });
   accounts = nextAccounts;
   sessions = nextSessions;
   return res.status(201).json({ ok: true, token: session.token, account: publicAccount(account) });
@@ -309,9 +327,11 @@ app.post('/api/login', authRateLimit, asyncRoute((req, res) => withMutation(asyn
     matches = attempted.length === actual.length && crypto.timingSafeEqual(attempted, actual);
   } catch (_) { matches = false; }
   if (!matches) return res.status(401).json({ ok: false, error: 'Kullanıcı adı veya şifre hatalı.' });
+  if (!isOwner(account) && Number(account.banUntil || 0) > Date.now()) return res.status(403).json({ok:false,error:'Hesabın geçici olarak uzaklaştırıldı.'});
+  bindEnergyGroup(account, req.ip || req.socket.remoteAddress);
   const session = makeSession(account);
   const nextSessions = { ...sessions, [session.key]: session.value };
-  await writeDocuments({ 'sessions.json': nextSessions });
+  await writeDocuments({ 'sessions.json': nextSessions, 'accounts.json': accounts, 'energy-pools.json': energyPools });
   sessions = nextSessions;
   return res.json({ ok: true, token: session.token, account: publicAccount(account) });
 })));
@@ -336,12 +356,15 @@ app.put('/api/profile', requireAccount, asyncRoute((req, res) => withMutation(as
   const nickname = String(req.body?.nickname ?? req.account.nickname ?? req.account.username).trim();
   const bio = String(req.body?.bio ?? req.account.bio ?? '').trim();
   const banner = String(req.body?.banner ?? req.account.banner ?? '');
+  const font = ['default','pixel','serif','mono','rounded','elegant'].includes(req.body?.font) ? req.body.font : (req.account.font || 'default');
+  const frame = isOwner(req.account) && ['none','gold','rainbow','diamond','fire','ocean','royal','neon'].includes(req.body?.frame) ? req.body.frame : (req.account.frame || 'none');
+  const profileBackground = isOwner(req.account) && ['mint','sunset','aurora','galaxy','ocean','ember','lavender','gold'].includes(req.body?.profileBackground) ? req.body.profileBackground : (req.account.profileBackground || 'mint');
   if (nickname.length < 2 || nickname.length > 20) return res.status(400).json({ ok: false, error: 'Takma ad 2-20 karakter olmalı.' });
   if (bio.length > 160) return res.status(400).json({ ok: false, error: 'Açıklama en fazla 160 karakter olabilir.' });
   if (banner && (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(banner) || banner.length > 420000)) {
     return res.status(400).json({ ok: false, error: 'Banner geçersiz veya çok büyük. Daha küçük bir görsel seç.' });
   }
-  const nextAccount = { ...req.account, nickname, bio, banner: banner || null };
+  const nextAccount = { ...req.account, nickname, bio, banner: banner || null, font, frame, profileBackground };
   const previousDisplayName = req.account.nickname || req.account.username;
   const nextStats = { ...stats };
   if (previousDisplayName !== nickname && Number(nextStats[previousDisplayName] || 0) > 0) {
@@ -375,6 +398,7 @@ app.get('/api/profile/:username', (req, res) => {
     nickname: account.nickname || account.username,
     bio: account.bio || '',
     banner: account.banner || null,
+    font: account.font || 'default', frame: isOwner(account) ? (account.frame || 'none') : 'none', profileBackground: isOwner(account) ? (account.profileBackground || 'mint') : 'mint', owner: isOwner(account),
     avatar: account.avatar || null,
     pixelsPlaced: Number(account.pixelsPlaced || 0),
     createdAt: account.createdAt
@@ -389,6 +413,20 @@ app.post('/api/logout', requireAccount, asyncRoute((req, res) => withMutation(as
   return res.json({ ok: true });
 })));
 
+
+app.post('/api/admin/chat-action', requireAccount, asyncRoute((req,res)=>withMutation(async()=>{
+  if(!isAdmin(req.account)) return res.status(403).json({ok:false,error:'Yetki yok.'});
+  const target=accounts[String(req.body?.accountId||'')]; if(!target) return res.status(404).json({ok:false,error:'Oyuncu bulunamadı.'});
+  if(isOwner(target)) return res.status(403).json({ok:false,error:'Owner hesabına işlem uygulanamaz.'});
+  const action=String(req.body?.action||''); const now=Date.now();
+  if(action==='mute') target.muteUntil=now+60*60*1000;
+  else if(action==='ban') target.banUntil=now+24*60*60*1000;
+  else if(action==='unmute') target.muteUntil=0;
+  else return res.status(400).json({ok:false,error:'Geçersiz işlem.'});
+  accounts[target.id]=target; await writeDocuments({'accounts.json':accounts});
+  if(action==='ban'){for(const client of io.sockets.sockets.values())if(client.data.account?.id===target.id)client.disconnect(true);}
+  return res.json({ok:true});
+})));
 app.get('/api/admin/reports', requireAccount, (req, res) => {
   if (!isAdmin(req.account)) return res.status(403).json({ ok: false, error: 'Yetki yok.' });
   return res.json({ ok: true, reports: reports.filter(report => report.status === 'open').slice(-100).reverse() });
@@ -456,16 +494,21 @@ function sendInitialWorld(socket) {
 function attachSocketAccount(socket) {
   const token = socket.handshake.auth && socket.handshake.auth.token;
   const account = accountFromToken(token);
+  if (account) bindEnergyGroup(account, socket.handshake.headers['x-forwarded-for']?.split(',')[0]?.trim() || socket.handshake.address);
   socket.data.account = account;
   socket.data.username = account ? (account.nickname || account.username) : 'Misafir';
   if (account) {
     onlineAccounts.set(account.id, socket.id);
+    if (!account.energyGroupHash) { accounts[account.id]=account; writeDocuments({'accounts.json':accounts,'energy-pools.json':energyPools}).catch(error=>console.warn('[energy] group persist:',error.message)); }
     socket.emit('auth:ready', publicAccount(account));
+    socket.emit('energy:update',{energy:currentEnergy(account),energyUpdatedAt:Number((account.energyGroupHash&&energyPools[account.energyGroupHash]?.updatedAt)||Date.now()),energyMax:ENERGY_MAX,energyCost:ENERGY_COST,energyRegen:ENERGY_REGEN_PER_SECOND});
   }
 }
 
 io.use((socket, next) => {
-  socket.data.account = accountFromToken(socket.handshake.auth && socket.handshake.auth.token);
+  const account = accountFromToken(socket.handshake.auth && socket.handshake.auth.token);
+  if (account && !isOwner(account) && Number(account.banUntil || 0) > Date.now()) return next(new Error('Hesabın geçici olarak uzaklaştırıldı.'));
+  socket.data.account = account;
   next();
 });
 
@@ -511,53 +554,54 @@ io.on('connection', socket => {
       const account = socket.data.account;
       if (!account) return socket.emit('pixel:rejected', { reason: 'auth', message: 'Piksel koymak için giriş yapmalısın.' });
       const now = Date.now();
-      if (now - socket.data.lastPaintAt < 45) return;
+      if (now - socket.data.lastPaintAt < 35) return;
       socket.data.lastPaintAt = now;
       const x = clampInt(payload && payload.x, 0, WORLD_SIZE - 1);
       const y = clampInt(payload && payload.y, 0, WORLD_SIZE - 1);
       const color = String(payload && payload.color || '').toLowerCase();
       if (x === null || y === null || !/^#[0-9a-f]{6}$/.test(color)) return;
-      if (!isLandWorld(x, y, WORLD_SIZE)) return socket.emit('pixel:rejected', { reason: 'water', message: 'Burası su alanı. Yalnızca karaya piksel koyabilirsin.' });
-
-      const energyBefore = currentEnergy(account, now);
-      if (energyBefore < ENERGY_COST) return socket.emit('pixel:rejected', { reason: 'energy', message: 'Enerjin yetersiz. Yenilenmesini bekle.' , energy: energyBefore });
-      const oldEnergy = Number(account.energy ?? ENERGY_MAX);
-      const oldEnergyUpdatedAt = Number(account.energyUpdatedAt || now);
-      account.energy = Math.max(0, energyBefore - ENERGY_COST);
-      account.energyUpdatedAt = now;
-      const key = `${x},${y}`;
-      const previous = pixels[key] || null;
-      const statName = account.nickname || account.username;
-      const oldStats = stats[statName] || 0;
-      const oldPlaced = Number(account.pixelsPlaced || 0);
-      const pixel = { x, y, color, by: account.nickname || account.username, accountId: account.id, at: now };
-      pixels[key] = pixel;
-      updateChunkPixel(x, y, pixel);
-      if (!previous) totalPixels++;
-      stats[statName] = oldStats + 1;
-      account.pixelsPlaced = oldPlaced + 1;
-      accounts[account.id] = account;
-
-      try {
-        await writeDocuments({ 'state.json': stateDocument(), 'accounts.json': accounts });
-      } catch (error) {
-        if (previous) pixels[key] = previous; else delete pixels[key];
-        updateChunkPixel(x, y, previous);
-        if (!previous) totalPixels = Math.max(0, totalPixels - 1);
-        if (oldStats) stats[statName] = oldStats; else delete stats[statName];
-        account.pixelsPlaced = oldPlaced;
-        account.energy = oldEnergy;
-        account.energyUpdatedAt = oldEnergyUpdatedAt;
-        return socket.emit('pixel:rejected', { reason: 'storage', message: 'Piksel kaydedilemedi. Bağlantı düzelince tekrar dene.' });
+      const requested = Number(payload?.brushSize || 1);
+      const allowed = Number(account.pixelsPlaced || 0) >= 50000 ? [1,3,5] : Number(account.pixelsPlaced || 0) >= 10000 ? [1,3] : [1];
+      const brushSize = allowed.includes(requested) ? requested : 1;
+      const half = Math.floor(brushSize / 2);
+      const cells = [];
+      for (let dy=-half; dy<=half; dy++) for (let dx=-half; dx<=half; dx++) {
+        const px=x+dx, py=y+dy;
+        if (px>=0 && py>=0 && px<WORLD_SIZE && py<WORLD_SIZE && isLandWorld(px,py,WORLD_SIZE)) cells.push({x:px,y:py});
       }
-      socket.data.account = account;
-      emitPixel(pixel);
-      socket.emit('pixel:accepted', { energy: account.energy, energyUpdatedAt: account.energyUpdatedAt });
+      if (!cells.length) return socket.emit('pixel:rejected', { reason:'water', message:'Burası su alanı. Yalnızca karaya piksel koyabilirsin.' });
+      const groupKey = account.energyGroupHash || bindEnergyGroup(account, socket.handshake.address);
+      const pool = energyPools[groupKey] || (energyPools[groupKey]={energy:ENERGY_MAX,updatedAt:now});
+      const energyBefore = currentEnergy(account, now);
+      const cost = cells.length * ENERGY_COST;
+      if (energyBefore < cost) return socket.emit('pixel:rejected', { reason:'energy', message:`Bu fırça için ${cost} enerji gerekiyor.`, energy:energyBefore });
+      const oldPool = { ...pool };
+      const oldPixels = new Map();
+      const oldStats = { ...stats };
+      const oldPlaced = Number(account.pixelsPlaced || 0);
+      const statName = account.nickname || account.username;
+      const created=[];
+      pool.energy = Math.max(0, energyBefore-cost); pool.updatedAt=now;
+      for (const cell of cells) {
+        const key=`${cell.x},${cell.y}`; oldPixels.set(key,pixels[key]||null);
+        const pixel={x:cell.x,y:cell.y,color,by:statName,accountId:account.id,at:now};
+        pixels[key]=pixel; updateChunkPixel(cell.x,cell.y,pixel); created.push(pixel);
+        if (!oldPixels.get(key)) totalPixels++;
+      }
+      stats[statName]=Number(stats[statName]||0)+cells.length;
+      account.pixelsPlaced=oldPlaced+cells.length;
+      account.energy=pool.energy; account.energyUpdatedAt=now; accounts[account.id]=account;
+      try { await writeDocuments({ 'state.json':stateDocument(), 'accounts.json':accounts, 'energy-pools.json':energyPools }); }
+      catch(error) {
+        for (const [key,old] of oldPixels) { const [px,py]=key.split(',').map(Number); if(old) pixels[key]=old; else {delete pixels[key];totalPixels=Math.max(0,totalPixels-1);} updateChunkPixel(px,py,old); }
+        stats=oldStats; account.pixelsPlaced=oldPlaced; energyPools[groupKey]=oldPool; account.energy=oldPool.energy; account.energyUpdatedAt=oldPool.updatedAt;
+        return socket.emit('pixel:rejected',{reason:'storage',message:'Pikseller kaydedilemedi. Bağlantı düzelince tekrar dene.'});
+      }
+      socket.data.account=account;
+      for (const pixel of created) emitPixel(pixel);
+      socket.emit('pixel:accepted',{energy:pool.energy,energyUpdatedAt:pool.updatedAt,placed:cells.length,brushSize});
       emitStats();
-    } catch (error) {
-      console.error('[pixel] placement failed:', error.message);
-      socket.emit('pixel:rejected', { reason: 'server', message: 'Piksel yerleştirilemedi. Tekrar dene.' });
-    }
+    } catch(error) { console.error('[pixel] placement failed:',error.message); socket.emit('pixel:rejected',{reason:'server',message:'Piksel yerleştirilemedi. Tekrar dene.'}); }
   }));
 
   socket.on('pixel:report', async payload => withMutation(async () => {
@@ -586,26 +630,50 @@ io.on('connection', socket => {
 
   socket.on('chat:send', async raw => withMutation(async () => {
     try {
-      if (USE_DATABASE && !dbReady) return socket.emit('chat:error', { message: 'Sohbet veritabanına bağlanılıyor. Biraz sonra tekrar dene.' });
-      if (!socket.data.account) return socket.emit('chat:error', { message: 'Sohbet için giriş yapmalısın.' });
-      const now = Date.now();
-      if (now - socket.data.lastChatAt < CHAT_COOLDOWN_MS) return;
-      const message = String(raw || '').replace(/[<>]/g, '').trim().slice(0, MAX_CHAT_LENGTH);
-      if (!message) return;
-      socket.data.lastChatAt = now;
-      const entry = {
-        id: crypto.randomUUID(), name: socket.data.account.nickname || socket.data.account.username,
-        accountId: socket.data.account.id, avatar: socket.data.account.avatar || null,
-        message, time: now
-      };
-      const nextMessages = [...chatMessages, entry].slice(-MAX_CHAT_HISTORY);
-      await writeDocuments({ 'chat.json': nextMessages });
-      chatMessages = nextMessages;
-      io.emit('chat:message', entry);
-    } catch (error) {
-      console.error('[chat] save failed:', error.message);
-      socket.emit('chat:error', { message: 'Mesaj kaydedilemedi. Bağlantı düzelince tekrar dene.' });
-    }
+      if (USE_DATABASE && !dbReady) return socket.emit('chat:error',{message:'Sohbet veritabanına bağlanılıyor.'});
+      const account=socket.data.account;
+      if(!account) return socket.emit('chat:error',{message:'Sohbet için giriş yapmalısın.'});
+      const now=Date.now();
+      if(!isOwner(account) && Number(account.banUntil||0)>now) return socket.emit('chat:error',{message:'Sohbet erişimin geçici olarak engellendi.'});
+      if(!isOwner(account) && Number(account.muteUntil||0)>now) {
+        account.muteAttempts=Number(account.muteAttempts||0)+1;
+        if(account.muteAttempts>=3){account.banUntil=now+24*60*60*1000;account.muteUntil=0;accounts[account.id]=account;await writeDocuments({'accounts.json':accounts});socket.emit('chat:error',{message:'Susturma sırasında spam devam ettiği için 24 saat uzaklaştırıldın.'});setTimeout(()=>socket.disconnect(true),150);}
+        else {accounts[account.id]=account;await writeDocuments({'accounts.json':accounts});socket.emit('chat:error',{message:`Susturuldun. ${Math.ceil((account.muteUntil-now)/1000)} saniye sonra tekrar deneyebilirsin.`});}
+        return;
+      }
+      if(Number(account.muteUntil||0)<=now) account.muteAttempts=0;
+      const message=String(raw?.message ?? raw ?? '').replace(/[<>]/g,'').trim().slice(0,MAX_CHAT_LENGTH);
+      if(!message) return;
+      const history=recentChat.get(account.id)||[];
+      const fresh=history.filter(t=>now-t<8000); fresh.push(now); recentChat.set(account.id,fresh);
+      if(!isOwner(account) && fresh.length>=5) {
+        account.chatStrikes=Number(account.chatStrikes||0)+1;
+        if(account.chatStrikes>=2) { account.banUntil=now+24*60*60*1000; account.muteUntil=0; }
+        else { account.muteUntil=now+60*1000; account.muteAttempts=0; }
+        accounts[account.id]=account;
+        await writeDocuments({'accounts.json':accounts});
+        socket.emit('chat:error',{message:account.banUntil?'Spam nedeniyle 24 saat uzaklaştırıldın.':'Spam nedeniyle 60 saniye susturuldun.'});
+        if(account.banUntil) setTimeout(()=>socket.disconnect(true),150);
+        return;
+      }
+      if(now-socket.data.lastChatAt<900) return;
+      socket.data.lastChatAt=now;
+      const replyTo=String(raw?.replyTo||'');
+      const parent=replyTo?chatMessages.find(m=>m.id===replyTo):null;
+      const entry={id:crypto.randomUUID(),name:account.nickname||account.username,accountId:account.id,avatar:account.avatar||null,owner:isOwner(account),font:account.font||'default',message,time:now,replyTo:parent?{id:parent.id,name:parent.name,message:parent.message.slice(0,80)}:null};
+      const next=[...chatMessages,entry].slice(-MAX_CHAT_HISTORY);
+      await writeDocuments({'chat.json':next}); chatMessages=next; io.emit('chat:message',entry);
+    } catch(error) { console.error('[chat] save failed:',error.message); socket.emit('chat:error',{message:'Mesaj kaydedilemedi. Tekrar dene.'}); }
+  }));
+
+  socket.on('chat:report', async payload => withMutation(async()=>{
+    const account=socket.data.account; if(!account) return socket.emit('chat:error',{message:'Bildirmek için giriş yapmalısın.'});
+    const target=chatMessages.find(m=>m.id===String(payload?.messageId||''));
+    if(!target) return socket.emit('chat:error',{message:'Mesaj bulunamadı.'});
+    if(target.accountId===account.id) return socket.emit('chat:error',{message:'Kendi mesajını bildiremezsin.'});
+    if(reports.some(r=>r.type==='chat'&&r.messageId===target.id&&r.reporterId===account.id&&Date.now()-r.at<86400000))return socket.emit('chat:error',{message:'Bu mesajı zaten bildirdin.'});
+    const next=[...reports,{id:crypto.randomUUID(),type:'chat',messageId:target.id,reportedUser:target.name,reportedAccountId:target.accountId,reporter:account.username,reporterId:account.id,reason:String(payload?.reason||'Uygunsuz sohbet mesajı').slice(0,120),at:Date.now(),status:'open'}].slice(-500);
+    try { await writeDocuments({'reports.json':next}); reports=next; socket.emit('report:received'); } catch(_) { socket.emit('chat:error',{message:'Bildirim kaydedilemedi.'}); }
   }));
 
   socket.on('disconnect', () => {
@@ -639,7 +707,8 @@ async function loadDatabaseOnce(client) {
     'accounts.json': accounts,
     'sessions.json': sessions,
     'reports.json': reports,
-    'chat.json': chatMessages
+    'chat.json': chatMessages,
+    'energy-pools.json': energyPools
   };
   for (const [key, value] of Object.entries(defaults)) if (!(key in stored)) missing[key] = value;
   for (const [key, value] of Object.entries(missing)) {

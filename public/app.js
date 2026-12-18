@@ -32,7 +32,8 @@ let pencilMode = false;
 let brushSize = 1;
 let featureData={templates:[],clans:[],posts:[],clan:null};
 let activeTemplate=null, templateImage=null, templateMode=false;
-let templateDrag=null, templateMoveMode=false;
+let templateDrag=null, templateMoveMode=false, templateAdjustPinch=null;
+let templateOverlayVisible=localStorage.getItem('pixel-template-overlay')!=='off';
 let replyToId = null;
 let drawCancelled = false;
 let lastPencilCell = '';
@@ -195,10 +196,6 @@ function draw() {
     }
   }
 
-  if(activeTemplate && templateImage?.complete && templateMode){
-    ctx.save(); ctx.translate(width/2-camera.x*camera.zoom,height/2-camera.y*camera.zoom); ctx.scale(camera.zoom,camera.zoom); ctx.globalAlpha=0.4; ctx.imageSmoothingEnabled=false; ctx.drawImage(templateImage,activeTemplate.x,activeTemplate.y,activeTemplate.width,activeTemplate.height); ctx.restore();
-  }
-
   // Pixels use world coordinates, so only this layer receives the camera transform.
   ctx.save();
   ctx.translate(width / 2 - camera.x * camera.zoom, height / 2 - camera.y * camera.zoom);
@@ -210,6 +207,12 @@ function draw() {
     ctx.fillRect(pixel.x, pixel.y, pixelSize, pixelSize);
   }
   ctx.restore();
+
+  if(activeTemplate && templateImage?.complete && templateOverlayVisible){
+    ctx.save(); ctx.translate(width/2-camera.x*camera.zoom,height/2-camera.y*camera.zoom); ctx.scale(camera.zoom,camera.zoom); ctx.globalAlpha=templateMoveMode?0.92:0.88; ctx.imageSmoothingEnabled=false; ctx.drawImage(templateImage,activeTemplate.x,activeTemplate.y,activeTemplate.width,activeTemplate.height);
+    if(templateMoveMode){ctx.globalAlpha=1;ctx.strokeStyle='#ffffff';ctx.lineWidth=Math.max(1,2/camera.zoom);ctx.setLineDash([5/camera.zoom,4/camera.zoom]);ctx.strokeRect(activeTemplate.x,activeTemplate.y,activeTemplate.width,activeTemplate.height);}
+    ctx.restore();
+  }
 
   const center = screenToWorld(width / 2, height / 2);
   const longitude = center.x / WORLD_SIZE * 360 - 180;
@@ -316,7 +319,7 @@ function setAccount(nextAccount) {
   const bannerStyle=document.getElementById('profileBannerPreview'); bannerStyle.className='profile-banner bg-'+(['owner','admin','moderator'].includes(account?.role)?(account?.profileBackground||'mint'):'mint');
   profileCard.classList.toggle('owner-custom-bg', Boolean(['owner','admin','moderator'].includes(account?.role) && account?.profileBackgroundImage));
   profileCard.style.backgroundImage = ['owner','admin','moderator'].includes(account?.role) && account?.profileBackgroundImage
-    ? `linear-gradient(rgba(250,254,251,.78),rgba(250,254,251,.9)),url(\"${account.profileBackgroundImage}\")` : '';
+    ? `linear-gradient(rgba(250,254,251,.08),rgba(250,254,251,.12)),url(\"${account.profileBackgroundImage}\")` : '';
   document.getElementById('ownerBadge').hidden=!(account && ['owner','admin','moderator'].includes(account.role));
   document.getElementById('ownerBadge').textContent=account?.owner?'✦ OWNER':account?.role==='admin'?'✦ ADMIN':account?.role==='moderator'?'✦ MOD':'✦';
   document.getElementById('ownerGallery').hidden=!(account && ['owner','admin','moderator'].includes(account.role));
@@ -357,7 +360,6 @@ function setAccount(nextAccount) {
   document.getElementById('avatarEdit').hidden = !account;
   document.getElementById('profileEditor').hidden = !account;
   if (account) {
-    actions.append(makeActionButton('Menü / Şablonlar / Klanlar / Gönderiler', '', () => { closeModal('profileModal'); document.getElementById('featureModal').classList.remove('hidden'); loadFeatures(); }));
     if (account.role === 'admin' || account.owner) actions.append(makeActionButton('Moderasyon paneli', '', () => { location.href = '/admin.html'; }));
     actions.append(makeActionButton('Çıkış yap', 'danger', logout));
   } else {
@@ -410,6 +412,7 @@ async function restoreSession() {
   try {
     const data = await apiJson('/api/me', { headers: { Authorization: `Bearer ${savedToken}` } });
     setAccount(data.account);
+    if(!activeTemplate && localStorage.getItem('pixel-active-template')){try{const fd=await featureApi('/api/features');featureData=fd;const saved=(fd.templates||[]).find(t=>t.id===localStorage.getItem('pixel-active-template'));if(saved){activeTemplate=saved;templateImage=new Image();templateImage.onload=draw;templateImage.src=saved.image;}}catch{}}
     socket.auth = { token: savedToken };
     if (socket.connected) socket.emit('session:refresh');
   } catch (error) {
@@ -447,6 +450,7 @@ document.getElementById('authForm').addEventListener('submit', async event => {
     savedToken = data.token;
     localStorage.setItem(tokenKey, savedToken);
     setAccount(data.account);
+    if(!activeTemplate && localStorage.getItem('pixel-active-template')){try{const fd=await featureApi('/api/features');featureData=fd;const saved=(fd.templates||[]).find(t=>t.id===localStorage.getItem('pixel-active-template'));if(saved){activeTemplate=saved;templateImage=new Image();templateImage.onload=draw;templateImage.src=saved.image;}}catch{}}
     socket.auth = { token: savedToken };
     if (socket.connected) socket.disconnect();
     socket.connect();
@@ -495,13 +499,10 @@ function renderFeatures(){
 function showFeatureTab(tab){
  const v=document.getElementById('featureView');if(!v)return;
  if(tab==='templates'){
-  v.innerHTML=`<h3>Şablonlarım</h3><p>Görsel yükle, X/Y koordinatı veya harita üzerinde konum belirle.</p><div class="feature-grid"><button id="tplSmaller">Boyutu küçült</button><button id="tplLarger">Boyutu büyüt</button></div><label>Şablon adı<input id="tplName" placeholder="Şablon adı"></label><label>Görsel<input id="tplFile" type="file" accept="image/png,image/jpeg,image/webp"></label><div class="feature-grid"><label>X<input id="tplX" type="number" value="${Math.floor(camera.x)}"></label><label>Y<input id="tplY" type="number" value="${Math.floor(camera.y)}"></label><label>Genişlik<input id="tplW" type="number" value="256" min="1" max="2048"></label><label>Yükseklik<input id="tplH" type="number" value="256" min="1" max="2048"></label></div><button id="tplSave" class="primary-button">Şablonu kaydet</button><div id="tplList"></div>`;
-  const list=document.getElementById('tplList');(featureData.templates||[]).forEach(t=>{const row=document.createElement('div');row.className='feature-row';row.innerHTML=`<img src="${t.image}"><span>${escapeFeature(t.name)}<small>${t.x}, ${t.y} · ${t.width}×${t.height}</small></span>`;const use=document.createElement('button');use.textContent='Kullan';use.onclick=()=>activateTemplate(t);const del=document.createElement('button');del.textContent='Sil';del.onclick=async()=>{await featureApi('/api/templates/'+t.id,'DELETE');await loadFeatures();showFeatureTab('templates');};const move=document.createElement('button');move.textContent='Haritada ayarla';move.onclick=()=>{activateTemplate(t);templateMoveMode=true;toast('Haritada dokunarak konum belirle.');};row.append(use,move,del);list.append(row);});
-  document.getElementById('tplSmaller').onclick=async()=>{if(!activeTemplate){toast('Önce bir şablon seç.');return;}activeTemplate.width=Math.max(16,Math.round(activeTemplate.width*.9));activeTemplate.height=Math.max(16,Math.round(activeTemplate.height*.9));await featureApi('/api/templates/'+activeTemplate.id,'PUT',{x:activeTemplate.x,y:activeTemplate.y,width:activeTemplate.width,height:activeTemplate.height});draw();toast('Şablon küçültüldü.');};
-  document.getElementById('tplLarger').onclick=async()=>{if(!activeTemplate){toast('Önce bir şablon seç.');return;}activeTemplate.width=Math.min(2048,Math.round(activeTemplate.width*1.1));activeTemplate.height=Math.min(2048,Math.round(activeTemplate.height*1.1));await featureApi('/api/templates/'+activeTemplate.id,'PUT',{x:activeTemplate.x,y:activeTemplate.y,width:activeTemplate.width,height:activeTemplate.height});draw();toast('Şablon büyütüldü.');};
-  document.getElementById('tplSmaller').onclick=async()=>{if(!activeTemplate){toast('Önce bir şablon seç.');return;}activeTemplate.width=Math.max(16,Math.round(activeTemplate.width*.9));activeTemplate.height=Math.max(16,Math.round(activeTemplate.height*.9));await featureApi('/api/templates/'+activeTemplate.id,'PUT',{x:activeTemplate.x,y:activeTemplate.y,width:activeTemplate.width,height:activeTemplate.height});draw();toast('Şablon küçültüldü.');};
-  document.getElementById('tplLarger').onclick=async()=>{if(!activeTemplate){toast('Önce bir şablon seç.');return;}activeTemplate.width=Math.min(2048,Math.round(activeTemplate.width*1.1));activeTemplate.height=Math.min(2048,Math.round(activeTemplate.height*1.1));await featureApi('/api/templates/'+activeTemplate.id,'PUT',{x:activeTemplate.x,y:activeTemplate.y,width:activeTemplate.width,height:activeTemplate.height});draw();toast('Şablon büyütüldü.');};
-  document.getElementById('tplSave').onclick=async()=>{try{const f=document.getElementById('tplFile').files[0];if(!f)throw Error('Önce görsel seç.');const im=await featureImage(f,512);await featureApi('/api/templates','POST',{name:document.getElementById('tplName').value,image:im.data,x:Number(document.getElementById('tplX').value),y:Number(document.getElementById('tplY').value),width:Number(document.getElementById('tplW').value),height:Number(document.getElementById('tplH').value)});toast('Şablon kaydedildi.');await loadFeatures();showFeatureTab('templates');}catch(e){toast(e.message);}};
+  v.innerHTML=`<h3>Şablonlarım</h3><p>Görseli seçtiğinde doğrudan haritaya geçersin. Parmağınla sürükleyerek taşı, iki parmağınla yakınlaştırıp küçülterek boyutlandır. Bitirince Tamam'a bas.</p><label>Şablon adı<input id="tplName" placeholder="Şablon adı" maxlength="32"></label><label>Galeriden görsel seç<input id="tplFile" type="file" accept="image/png,image/jpeg,image/webp"></label><label class="template-overlay-setting"><input id="tplOverlayVisible" type="checkbox" ${templateOverlayVisible?'checked':''}> Şablonu normal modda da haritada göster</label><div id="tplList"></div>`;
+  document.getElementById('tplOverlayVisible').onchange=e=>{templateOverlayVisible=e.target.checked;localStorage.setItem('pixel-template-overlay',templateOverlayVisible?'on':'off');draw();};
+  const list=document.getElementById('tplList');(featureData.templates||[]).forEach(t=>{const row=document.createElement('div');row.className='feature-row';row.innerHTML=`<img src="${t.image}"><span>${escapeFeature(t.name)}<small>${t.x}, ${t.y} · ${t.width}×${t.height}</small></span>`;const use=document.createElement('button');use.textContent='Seç';use.onclick=()=>activateTemplate(t,false);const move=document.createElement('button');move.textContent='Düzenle';move.onclick=()=>activateTemplate(t,true);const del=document.createElement('button');del.textContent='Sil';del.onclick=async()=>{await featureApi('/api/templates/'+t.id,'DELETE');if(activeTemplate?.id===t.id){activeTemplate=null;templateImage=null;localStorage.removeItem('pixel-active-template');draw();}await loadFeatures();showFeatureTab('templates');};row.append(use,move,del);list.append(row);});
+  document.getElementById('tplFile').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;const im=await featureImage(f,512);const name=document.getElementById('tplName').value.trim()||f.name.replace(/\.[^.]+$/,'').slice(0,32)||'Şablon';const tx=Math.round(WORLD_SIZE*(35+180)/360-im.width/2);const ty=Math.round(mapY(39)-im.height/2);const result=await featureApi('/api/templates','POST',{name,image:im.data,x:tx,y:ty,width:im.width,height:im.height});const item=result.template||result;await loadFeatures();activateTemplate(item,true,true);toast('Şablon haritaya eklendi. Taşı ve boyutlandır, sonra Tamam’a bas.');}catch(err){toast(err.message||'Şablon yüklenemedi.');e.target.value='';}};
  }else if(tab==='clans'){
   v.innerHTML=`<h3>Klanlar</h3><p>Klan kurmak için 100.000, katılmak için 25.000 toplam piksel gerekir. Her oyuncu tek klana üye olabilir.</p>${featureData.clan?`<h3>${escapeFeature(featureData.clan.name)}</h3><p>${escapeFeature(featureData.clan.description||'')}</p><p>${featureData.clan.members.length} üye</p><button id="leaveClan">Klandan ayrıl</button>`:`<label>Klan adı<input id="clanName" maxlength="24"></label><label>Açıklama<input id="clanDesc" maxlength="160"></label><button id="createClan">Klan kur</button>`}<div id="clanList"></div>`;
   if(featureData.clan)document.getElementById('leaveClan').onclick=async()=>{try{await featureApi('/api/clans/leave','POST',{});await loadFeatures();}catch(e){toast(e.message);}};
@@ -512,8 +513,8 @@ function showFeatureTab(tab){
   document.getElementById('postPublish').onclick=async()=>{try{const f=document.getElementById('postFile').files[0];if(!f)throw Error('Görsel seç.');const im=await featureImage(f,512);await featureApi('/api/posts','POST',{title:document.getElementById('postTitle').value,description:document.getElementById('postDesc').value,image:im.data});toast('Gönderi yayınlandı.');await loadFeatures();showFeatureTab('posts');}catch(e){toast(e.message);}};
   const list=document.getElementById('postList');(featureData.posts||[]).forEach(p=>{const r=document.createElement('div');r.className='feature-row';r.innerHTML=`<img src="${p.image}"><span><b>${escapeFeature(p.title)}</b><small>${escapeFeature(p.author)} · ${escapeFeature(p.description||'')}</small></span>`;const b=document.createElement('button');b.textContent='Şablonlarıma ekle';b.onclick=async()=>{try{await featureApi('/api/posts/'+p.id+'/add-template','POST',{x:Math.floor(camera.x),y:Math.floor(camera.y)});toast('Şablonlarına eklendi.');await loadFeatures();}catch(e){toast(e.message);}};r.append(b);list.append(r);});
  }else if(tab==='settings'){
-  v.innerHTML=`<h3>Görünüm</h3><label>Arayüz teması<select id="themeChoice"><option value="mint">Mint</option><option value="dark">Koyu</option><option value="ocean">Okyanus</option><option value="sunset">Gün batımı</option></select></label><p>Tema seçimi bu cihazda saklanır.</p>`;
-  const sel=document.getElementById('themeChoice');sel.value=localStorage.getItem('pixel-theme')||'mint';sel.onchange=()=>{document.body.dataset.theme=sel.value;localStorage.setItem('pixel-theme',sel.value);};
+  v.innerHTML=`<h3>Görünüm</h3><label>Arayüz teması<select id="themeChoice"><option value="mint">Mint</option><option value="dark">Koyu</option><option value="ocean">Okyanus</option><option value="sunset">Gün batımı</option></select></label><label class="template-overlay-setting"><input id="templateOverlayChoice" type="checkbox" ${templateOverlayVisible?'checked':''}> Şablonları normal modda göster</label><p>Tema ve şablon görünümü bu cihazda saklanır.</p>`;
+  const sel=document.getElementById('themeChoice');sel.value=localStorage.getItem('pixel-theme')||'mint';sel.onchange=()=>{document.body.dataset.theme=sel.value;localStorage.setItem('pixel-theme',sel.value);};document.getElementById('templateOverlayChoice').onchange=e=>{templateOverlayVisible=e.target.checked;localStorage.setItem('pixel-template-overlay',templateOverlayVisible?'on':'off');draw();};
  }else if(tab==='staff'){
   v.innerHTML=`<h3>Yetki yönetimi</h3><label>Kullanıcı adı<input id="staffName"></label><label>Rol<select id="staffRole"><option value="player">Oyuncu</option><option value="moderator">Moderatör</option><option value="admin">Admin</option></select></label><button id="staffSave">Yetkiyi kaydet</button><hr><label>Banlanacak kullanıcı<input id="banName"></label><button id="banUser">Kalıcı ban</button><button id="unbanUser">Banı kaldır</button>`;
   document.getElementById('staffSave').onclick=async()=>{try{await featureApi('/api/owner/role','POST',{username:document.getElementById('staffName').value,role:document.getElementById('staffRole').value});toast('Yetki güncellendi.');}catch(e){toast(e.message);}};
@@ -522,13 +523,16 @@ function showFeatureTab(tab){
  }
 }
 function escapeFeature(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function activateTemplate(t){
- activeTemplate=t;templateMode=true;templateImage=new Image();templateImage.onload=draw;templateImage.src=t.image;
- document.getElementById('featureModal').classList.add('hidden');toast('Şablon modu açık. Kalem menüsünden Şablon seçili.');draw();
+function activateTemplate(t,adjust=false,focusTurkey=false){
+ activeTemplate={...t};localStorage.setItem('pixel-active-template',t.id);templateMode=false;templateMoveMode=Boolean(adjust);templateImage=new Image();templateImage.onload=draw;templateImage.src=t.image;
+ if(focusTurkey){camera.x=(35+180)/360*WORLD_SIZE;camera.y=mapY(39);camera.zoom=Math.max(camera.zoom,0.35);}
+ document.getElementById('featureModal').classList.add('hidden');document.getElementById('templateEditorBar').hidden=!templateMoveMode;draw();requestViewport();
+ if(adjust)toast('Tek parmakla taşı, iki parmakla boyutlandır.');else toast('Şablon seçildi. Kalem menüsünden Şablon modunu açabilirsin.');
 }
 
 document.getElementById('profileButton').addEventListener('click', () => document.getElementById('profileModal').classList.remove('hidden'));
-document.getElementById('profileMenuButton').addEventListener('click',()=>{if(!isLoggedIn){openAuth();return;}closeModal('profileModal');document.getElementById('featureModal').classList.remove('hidden');loadFeatures();});
+document.getElementById('templateEditorDone').addEventListener('click',async()=>{if(!activeTemplate)return;try{await featureApi('/api/templates/'+activeTemplate.id,'PUT',{x:activeTemplate.x,y:activeTemplate.y,width:activeTemplate.width,height:activeTemplate.height});templateMoveMode=false;templateDrag=null;templateAdjustPinch=null;document.getElementById('templateEditorBar').hidden=true;templateOverlayVisible=true;localStorage.setItem('pixel-template-overlay','on');draw();toast('Şablon konumu ve boyutu kaydedildi.');}catch(e){toast(e.message);}});
+document.querySelectorAll('[data-profile-tab]').forEach(btn=>btn.addEventListener('click',()=>{const tab=btn.dataset.profileTab;if(tab==='profile'||tab==='statistics'){document.querySelectorAll('[data-profile-tab]').forEach(x=>x.classList.toggle('active',x===btn));if(tab==='statistics')document.getElementById('profileStats').scrollIntoView({behavior:'smooth',block:'center'});else document.querySelector('.profile-card').scrollTo({top:0,behavior:'smooth'});return;}if(!isLoggedIn){openAuth();return;}document.getElementById('profileModal').classList.add('hidden');document.getElementById('featureModal').classList.remove('hidden');loadFeatures().then(()=>showFeatureTab(tab));}));
 document.getElementById('avatarInput').addEventListener('change', async event => {
   const file = event.target.files?.[0];
   if (!file) return;
@@ -692,12 +696,22 @@ function updateLeaderboard(items) {
 
 function pointerDistance(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
 canvas.addEventListener('pointerdown',event=>{
-  canvas.setPointerCapture(event.pointerId);pointerMap.set(event.pointerId,{x:event.clientX,y:event.clientY});drawCancelled=false;if(templateMoveMode){templateDrag={id:event.pointerId,startX:event.clientX,startY:event.clientY,worldX:activeTemplate.x,worldY:activeTemplate.y};return;}
+  canvas.setPointerCapture(event.pointerId);pointerMap.set(event.pointerId,{x:event.clientX,y:event.clientY});drawCancelled=false;
+  if(templateMoveMode){
+    if(pointerMap.size===1){templateDrag={id:event.pointerId,startX:event.clientX,startY:event.clientY,worldX:activeTemplate.x,worldY:activeTemplate.y};}
+    else if(pointerMap.size===2){templateDrag=null;const pts=[...pointerMap.values()];templateAdjustPinch={distance:Math.max(1,pointerDistance(pts[0],pts[1])),width:activeTemplate.width,height:activeTemplate.height,centerX:activeTemplate.x+activeTemplate.width/2,centerY:activeTemplate.y+activeTemplate.height/2};}
+    return;
+  }
   if(pointerMap.size===1){panState={id:event.pointerId,startX:event.clientX,startY:event.clientY,lastX:event.clientX,lastY:event.clientY,moved:false,painting:false};pinchState=null;}
   else if(pointerMap.size===2){drawCancelled=true;const points=[...pointerMap.values()];const rect=canvas.getBoundingClientRect();const cx=(points[0].x+points[1].x)/2-rect.left,cy=(points[0].y+points[1].y)/2-rect.top;pinchState={distance:Math.max(1,pointerDistance(points[0],points[1])),zoom:camera.zoom,anchor:screenToWorld(cx,cy),moved:true};panState=null;}
 });
 canvas.addEventListener('pointermove',event=>{
-  if(!pointerMap.has(event.pointerId))return;pointerMap.set(event.pointerId,{x:event.clientX,y:event.clientY});if(templateDrag&&templateDrag.id===event.pointerId){activeTemplate.x=Math.max(0,Math.floor(templateDrag.worldX+(event.clientX-templateDrag.startX)/camera.zoom));activeTemplate.y=Math.max(0,Math.floor(templateDrag.worldY+(event.clientY-templateDrag.startY)/camera.zoom));draw();return;}
+  if(!pointerMap.has(event.pointerId))return;pointerMap.set(event.pointerId,{x:event.clientX,y:event.clientY});
+  if(templateMoveMode){
+    if(pointerMap.size>=2&&templateAdjustPinch){const pts=[...pointerMap.values()].slice(0,2);const dist=Math.max(1,pointerDistance(pts[0],pts[1]));const scale=dist/templateAdjustPinch.distance;activeTemplate.width=Math.max(8,Math.min(2048,Math.round(templateAdjustPinch.width*scale)));activeTemplate.height=Math.max(8,Math.min(2048,Math.round(templateAdjustPinch.height*scale)));activeTemplate.x=Math.max(0,Math.round(templateAdjustPinch.centerX-activeTemplate.width/2));activeTemplate.y=Math.max(0,Math.round(templateAdjustPinch.centerY-activeTemplate.height/2));draw();}
+    else if(templateDrag&&templateDrag.id===event.pointerId){activeTemplate.x=Math.max(0,Math.floor(templateDrag.worldX+(event.clientX-templateDrag.startX)/camera.zoom));activeTemplate.y=Math.max(0,Math.floor(templateDrag.worldY+(event.clientY-templateDrag.startY)/camera.zoom));draw();}
+    return;
+  }
   if(pointerMap.size>=2&&pinchState){drawCancelled=true;const pts=[...pointerMap.values()].slice(0,2);const rect=canvas.getBoundingClientRect();const cx=(pts[0].x+pts[1].x)/2-rect.left,cy=(pts[0].y+pts[1].y)/2-rect.top;const dist=Math.max(1,pointerDistance(pts[0],pts[1]));camera.zoom=Math.max(.004,Math.min(8,pinchState.zoom*dist/pinchState.distance));camera.x=pinchState.anchor.x-(cx-canvas.clientWidth/2)/camera.zoom;camera.y=pinchState.anchor.y-(cy-canvas.clientHeight/2)/camera.zoom;draw();requestViewport();return;}
   if(!panState||panState.id!==event.pointerId)return;const dx=event.clientX-panState.lastX,dy=event.clientY-panState.lastY;
   if(Math.abs(event.clientX-panState.startX)+Math.abs(event.clientY-panState.startY)>5)panState.moved=true;
@@ -705,8 +719,12 @@ canvas.addEventListener('pointermove',event=>{
   else if(panState.moved){camera.x-=dx/camera.zoom;camera.y-=dy/camera.zoom;camera.x=Math.max(0,Math.min(WORLD_SIZE,camera.x));camera.y=Math.max(0,Math.min(WORLD_SIZE,camera.y));draw();requestViewport();}
   panState.lastX=event.clientX;panState.lastY=event.clientY;
 });
-canvas.addEventListener('pointerup',event=>{const wasTap=pointerMap.size===1&&panState&&panState.id===event.pointerId&&!panState.moved;const rect=canvas.getBoundingClientRect();pointerMap.delete(event.pointerId);if(templateDrag&&templateDrag.id===event.pointerId){templateDrag=null;templateMoveMode=false;featureApi('/api/templates/'+activeTemplate.id,'PUT',{x:activeTemplate.x,y:activeTemplate.y,width:activeTemplate.width,height:activeTemplate.height}).then(()=>toast('Şablon konumu kaydedildi.')).catch(e=>toast(e.message));}if(wasTap&&!drawCancelled)placeAt(event.clientX-rect.left,event.clientY-rect.top);if(pointerMap.size===1){const[id,pt]=[...pointerMap.entries()][0];panState={id,startX:pt.x,startY:pt.y,lastX:pt.x,lastY:pt.y,moved:true};pinchState=null;}else if(pointerMap.size===0){panState=null;pinchState=null;drawCancelled=false;}});
-canvas.addEventListener('pointercancel',event=>{if(templateDrag&&templateDrag.id===event.pointerId)templateDrag=null;pointerMap.delete(event.pointerId);drawCancelled=true;if(pointerMap.size<2)pinchState=null;if(pointerMap.size===0)panState=null;});
+canvas.addEventListener('pointerup',event=>{
+  const wasTap=pointerMap.size===1&&panState&&panState.id===event.pointerId&&!panState.moved;const rect=canvas.getBoundingClientRect();pointerMap.delete(event.pointerId);
+  if(templateMoveMode){templateDrag=null;templateAdjustPinch=null;if(pointerMap.size===1){const[id,pt]=[...pointerMap.entries()][0];templateDrag={id,startX:pt.x,startY:pt.y,worldX:activeTemplate.x,worldY:activeTemplate.y};}return;}
+  if(wasTap&&!drawCancelled)placeAt(event.clientX-rect.left,event.clientY-rect.top);if(pointerMap.size===1){const[id,pt]=[...pointerMap.entries()][0];panState={id,startX:pt.x,startY:pt.y,lastX:pt.x,lastY:pt.y,moved:true};pinchState=null;}else if(pointerMap.size===0){panState=null;pinchState=null;drawCancelled=false;}
+});
+canvas.addEventListener('pointercancel',event=>{if(templateMoveMode){templateDrag=null;templateAdjustPinch=null;}pointerMap.delete(event.pointerId);drawCancelled=true;if(pointerMap.size<2)pinchState=null;if(pointerMap.size===0)panState=null;});
 canvas.addEventListener('wheel', event => {
   event.preventDefault();
   const rect = canvas.getBoundingClientRect();

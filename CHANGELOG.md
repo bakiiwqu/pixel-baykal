@@ -1,6 +1,5 @@
-# PixelBaykal 6.9
+# PixelBaykal 7.0
 
-- Her yerleştirilen pikselin enerji maliyeti 0,5 olarak ayarlandı.
-- Enerji yenilenmesi 2 saniyede +1 olacak şekilde güncellendi (saniyede +0,5).
-- Enerji üst sınırı 500 olarak korundu.
-- Sunucu doğrulaması ve arayüzdeki enerji göstergesi aynı değerlere göre güncellendi.
+- Enerji yenilenmesi saniyede 1 enerji olacak şekilde sunucu ve arayüzde eşitlendi.
+- Owner tanıma sistemi, kullanıcı adından bağımsız kalıcı `role: owner` / `owner: true` etiketini destekleyecek şekilde genişletildi.
+- Eski `baki` Owner hesabı geriye dönük uyumluluk için korunmuştur.

@@ -23,7 +23,7 @@ const WORLD_SIZE = 65536;
 const CHUNK_SIZE = 64;
 const ENERGY_MAX = 500;
 const ENERGY_COST = 0.5;
-const ENERGY_REGEN_PER_SECOND = 0.5;
+const ENERGY_REGEN_PER_SECOND = 1;
 const CHAT_COOLDOWN_MS = 1200;
 const MAX_CHAT_LENGTH = 180;
 const MAX_CHAT_HISTORY = 150;
@@ -177,7 +177,7 @@ function hashToken(token) { return crypto.createHash('sha256').update(token).dig
 function makeToken() { return crypto.randomBytes(32).toString('hex'); }
 function validUsername(name) { return /^[a-zA-Z0-9_]{3,18}$/.test(name); }
 function hashPassword(password, salt) { return crypto.scryptSync(password, salt, 64).toString('hex'); }
-function isOwner(account) { return Boolean(account && account.usernameLower === 'baki'); }
+function isOwner(account) { return Boolean(account && (account.role === 'owner' || account.owner === true || account.usernameLower === 'baki')); }
 function canUseProfilePerks(account) { return isOwner(account) || Boolean(account && ['admin','moderator'].includes(account.role)); }
 function isAdmin(account) {
   const adminName = String(process.env.ADMIN_USERNAME || '').trim().toLowerCase();

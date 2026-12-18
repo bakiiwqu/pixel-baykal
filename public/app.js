@@ -87,6 +87,8 @@ const lakePaths = LAKES.map(makeWorldPath);
 // Cached 256x256 land tiles. Reuse them while panning instead of rasterizing
 // every coastline and scanning every cell on every animation frame.
 const landTileCache = new Map();
+let cachedBackground = null;
+let cachedBackgroundKey = '';
 const LAND_TILE_CELLS = 256;
 const LAND_TILE_CACHE_LIMIT = 40;
 
@@ -147,29 +149,22 @@ function drawFrame() {
   const dpr = canvas.width / width || 1;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const winterTheme = document.body.dataset.theme === 'newyear';
-  if (winterTheme) {
-    const winterSea = ctx.createLinearGradient(0, 0, width, height);
-    winterSea.addColorStop(0, '#123851');
-    winterSea.addColorStop(0.38, '#0c2a45');
-    winterSea.addColorStop(0.72, '#091e37');
-    winterSea.addColorStop(1, '#061528');
-    ctx.fillStyle = winterSea;
-  } else {
-    ctx.fillStyle = '#9ce7e2';
+  const backgroundKey = `${winterTheme ? 'winter' : 'standard'}:${width}:${height}`;
+  if (cachedBackgroundKey !== backgroundKey) {
+    cachedBackgroundKey = backgroundKey;
+    if (winterTheme) {
+      const gradient = ctx.createLinearGradient(0, 0, width, height);
+      gradient.addColorStop(0, '#123851');
+      gradient.addColorStop(0.38, '#0c2a45');
+      gradient.addColorStop(0.72, '#091e37');
+      gradient.addColorStop(1, '#061528');
+      cachedBackground = gradient;
+    } else {
+      cachedBackground = '#9ce7e2';
+    }
   }
+  ctx.fillStyle = cachedBackground;
   ctx.fillRect(0, 0, width, height);
-  if (winterTheme) {
-    const auroraA = ctx.createRadialGradient(width * 0.23, height * 0.03, 0, width * 0.23, height * 0.03, Math.max(width, height) * 0.72);
-    auroraA.addColorStop(0, 'rgba(54, 174, 151, 0.16)');
-    auroraA.addColorStop(1, 'rgba(54, 174, 151, 0)');
-    ctx.fillStyle = auroraA;
-    ctx.fillRect(0, 0, width, height);
-    const auroraB = ctx.createRadialGradient(width * 0.88, height * 0.16, 0, width * 0.88, height * 0.16, Math.max(width, height) * 0.62);
-    auroraB.addColorStop(0, 'rgba(126, 67, 105, 0.13)');
-    auroraB.addColorStop(1, 'rgba(126, 67, 105, 0)');
-    ctx.fillStyle = auroraB;
-    ctx.fillRect(0, 0, width, height);
-  }
 
   const bounds = visibleBounds();
   // Stable world-anchored pixel grid. Each 256x256 tile is rasterized once
@@ -238,14 +233,22 @@ function drawFrame() {
   ctx.translate(width / 2 - camera.x * camera.zoom, height / 2 - camera.y * camera.zoom);
   ctx.scale(camera.zoom, camera.zoom);
   const pixelSize = camera.zoom < 1 ? 1 / camera.zoom : 1;
-  const minCX = Math.floor(bounds.minX / PIXEL_CHUNK_SIZE);
-  const maxCX = Math.floor(bounds.maxX / PIXEL_CHUNK_SIZE);
-  const minCY = Math.floor(bounds.minY / PIXEL_CHUNK_SIZE);
-  const maxCY = Math.floor(bounds.maxY / PIXEL_CHUNK_SIZE);
-  for (let cy = minCY; cy <= maxCY; cy++) {
-    for (let cx = minCX; cx <= maxCX; cx++) {
-      const bucket = pixelChunks.get(`${cx}:${cy}`);
-      if (!bucket) continue;
+  // At world overview zoom, individual pixels are sub-pixel details.
+  // Avoid thousands of invisible fillRect calls on mobile devices.
+  if (camera.zoom >= 0.075) {
+    const minCX = Math.floor(bounds.minX / PIXEL_CHUNK_SIZE);
+    const maxCX = Math.floor(bounds.maxX / PIXEL_CHUNK_SIZE);
+    const minCY = Math.floor(bounds.minY / PIXEL_CHUNK_SIZE);
+    const maxCY = Math.floor(bounds.maxY / PIXEL_CHUNK_SIZE);
+
+    // Iterate populated chunks only. Scanning every possible chunk coordinate
+    // caused tens of thousands of Map lookups on every animation frame.
+    for (const [chunkId, bucket] of pixelChunks) {
+      const separator = chunkId.indexOf(':');
+      const cx = Number(chunkId.slice(0, separator));
+      const cy = Number(chunkId.slice(separator + 1));
+      if (cx < minCX || cx > maxCX || cy < minCY || cy > maxCY) continue;
+
       for (const pixel of bucket.values()) {
         if (pixel.x < bounds.minX || pixel.x > bounds.maxX || pixel.y < bounds.minY || pixel.y > bounds.maxY) continue;
         ctx.fillStyle = pixel.color;

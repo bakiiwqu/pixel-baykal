@@ -19,6 +19,8 @@ const COLORS = [
 
 let selectedColor = COLORS[0];
 let pixels = new Map();
+// Optimistic local pixels are rendered immediately, before the database write completes.
+const pendingOptimistic = new Map();
 let camera = { x: WORLD_SIZE / 2, y: WORLD_SIZE / 2, zoom: 0 };
 let isLoggedIn = false;
 let username = '';
@@ -244,7 +246,9 @@ function setZoom(nextZoom, screenX = canvas.clientWidth / 2, screenY = canvas.cl
 
 function addPixel(pixel) {
   if (!pixel || !Number.isFinite(Number(pixel.x)) || !Number.isFinite(Number(pixel.y))) return;
-  pixels.set(`${pixel.x},${pixel.y}`, pixel);
+  const key = `${pixel.x},${pixel.y}`;
+  pendingOptimistic.delete(key);
+  pixels.set(key, pixel);
 }
 
 function placeAt(screenX, screenY) {
@@ -269,6 +273,22 @@ function placeAt(screenX, screenY) {
     if(ix<0||iy<0||ix>=templateImage.naturalWidth||iy>=templateImage.naturalHeight){toast('Şablonun dışına çıktın.');return;}
     const sample=document.createElement('canvas');sample.width=sample.height=1;const sc=sample.getContext('2d',{willReadFrequently:true});sc.drawImage(templateImage,ix,iy,1,1,0,0,1,1);const d=sc.getImageData(0,0,1,1).data;if(d[3]<20)return;color='#'+[d[0],d[1],d[2]].map(v=>v.toString(16).padStart(2,'0')).join('');
   }
+  // Paint locally on the same interaction frame. The server remains authoritative,
+  // but the player should never wait for PostgreSQL before seeing the brush stroke.
+  const half = Math.floor(brushSize / 2);
+  const now = Date.now();
+  for (let dy = -half; dy <= half; dy++) {
+    for (let dx = -half; dx <= half; dx++) {
+      const x = point.x + dx, y = point.y + dy;
+      if (x < 0 || y < 0 || x >= WORLD_SIZE || y >= WORLD_SIZE) continue;
+      if (typeof isLandWorld === 'function' && !isLandWorld(x, y, WORLD_SIZE)) continue;
+      const optimistic = { x, y, color, by: username || 'Sen', optimistic: true, at: now };
+      const key = `${x},${y}`;
+      pendingOptimistic.set(key, optimistic);
+      pixels.set(key, optimistic);
+    }
+  }
+  draw();
   socket.emit('pixel:place', { x: point.x, y: point.y, color, brushSize });
 }
 
@@ -548,8 +568,8 @@ function showFeatureTab(tab){
   document.getElementById('postPublish').onclick=async()=>{try{const f=document.getElementById('postFile').files[0];if(!f)throw Error('Görsel seç.');const im=await featureImage(f,512);await featureApi('/api/posts','POST',{title:document.getElementById('postTitle').value,description:document.getElementById('postDesc').value,image:im.data});toast('Gönderi yayınlandı.');await loadFeatures();showFeatureTab('posts');}catch(e){toast(e.message);}};
   const list=document.getElementById('postList');(featureData.posts||[]).forEach(p=>{const r=document.createElement('div');r.className='feature-row';r.innerHTML=`<img src="${p.image}"><span><b>${escapeFeature(p.title)}</b><small>${escapeFeature(p.author)} · ${escapeFeature(p.description||'')}</small></span>`;const b=document.createElement('button');b.textContent='Şablonlarıma ekle';b.onclick=async()=>{try{await featureApi('/api/posts/'+p.id+'/add-template','POST',{x:Math.floor(camera.x),y:Math.floor(camera.y)});toast('Şablonlarına eklendi.');await loadFeatures();}catch(e){toast(e.message);}};r.append(b);list.append(r);});
  }else if(tab==='settings'){
-  v.innerHTML=`<h3>Görünüm</h3><label>Arayüz teması<select id="themeChoice"><option value="mint">Mint</option><option value="dark">Koyu</option><option value="ocean">Okyanus</option><option value="sunset">Gün batımı</option></select></label><label class="template-overlay-setting"><input id="templateOverlayChoice" type="checkbox" ${templateOverlayVisible?'checked':''}> Şablonları normal modda göster</label><p>Tema ve şablon görünümü bu cihazda saklanır.</p>`;
-  const sel=document.getElementById('themeChoice');sel.value=localStorage.getItem('pixel-theme')||'mint';sel.onchange=()=>{document.body.dataset.theme=sel.value;localStorage.setItem('pixel-theme',sel.value);};document.getElementById('templateOverlayChoice').onchange=e=>{templateOverlayVisible=e.target.checked;localStorage.setItem('pixel-template-overlay',templateOverlayVisible?'on':'off');draw();};
+  v.innerHTML=`<h3>Görünüm</h3><label>Arayüz teması<select id="themeChoice"><option value="newyear">🎄 Yılbaşı 2027</option><option value="mint">Mint</option><option value="dark">Koyu</option><option value="ocean">Okyanus</option><option value="sunset">Gün batımı</option></select></label><label class="template-overlay-setting"><input id="templateOverlayChoice" type="checkbox" ${templateOverlayVisible?'checked':''}> Şablonları normal modda göster</label><p>Tema ve şablon görünümü bu cihazda saklanır.</p>`;
+  const sel=document.getElementById('themeChoice');sel.value=localStorage.getItem('pixel-theme')||'newyear';sel.onchange=()=>{document.body.dataset.theme=sel.value;localStorage.setItem('pixel-theme',sel.value);localStorage.setItem('pixel-theme-version','1');};document.getElementById('templateOverlayChoice').onchange=e=>{templateOverlayVisible=e.target.checked;localStorage.setItem('pixel-template-overlay',templateOverlayVisible?'on':'off');draw();};
  }else if(tab==='staff'){
   v.innerHTML=`<h3>Yetki yönetimi</h3><label>Kullanıcı adı<input id="staffName"></label><label>Rol<select id="staffRole"><option value="player">Oyuncu</option><option value="moderator">Moderatör</option><option value="admin">Admin</option></select></label><button id="staffSave">Yetkiyi kaydet</button><hr><label>Banlanacak kullanıcı<input id="banName"></label><button id="banUser">Kalıcı ban</button><button id="unbanUser">Banı kaldır</button>`;
   document.getElementById('staffSave').onclick=async()=>{try{await featureApi('/api/owner/role','POST',{username:document.getElementById('staffName').value,role:document.getElementById('staffRole').value});toast('Yetki güncellendi.');}catch(e){toast(e.message);}};
@@ -791,6 +811,12 @@ socket.on('pixel:accepted', data => {
   energy = Number(data.energy ?? Math.max(0, energy - 0.5)); energyUpdatedAt = Number(data.energyUpdatedAt || Date.now()); if(account){account.pixelsPlaced=Number(account.pixelsPlaced||0)+Number(data.placed||1);account.brushSize=Number(data.brushSize||1);updateBrushOptions();} updateEnergyUI();
 });
 socket.on('pixel:rejected', data => {
+  // Roll back only pixels that are still optimistic; confirmed pixels stay visible.
+  for (const [key, optimistic] of pendingOptimistic) {
+    if (pixels.get(key) === optimistic) pixels.delete(key);
+  }
+  pendingOptimistic.clear();
+  draw();
   if (Number.isFinite(Number(data.energy))) { energy = Number(data.energy); energyUpdatedAt = Date.now(); updateEnergyUI(); }
   if (data.reason === 'auth') openAuth();
   toast(data.message || 'Piksel yerleştirilemedi.');
@@ -840,7 +866,8 @@ window.addEventListener('pageshow', () => { if (savedToken) restoreSession(); })
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && savedToken) restoreSession();
 });
-document.body.dataset.theme=localStorage.getItem('pixel-theme')||'mint';
+if(localStorage.getItem('pixel-theme-version')!=='1'){localStorage.setItem('pixel-theme','newyear');localStorage.setItem('pixel-theme-version','1');}
+document.body.dataset.theme=localStorage.getItem('pixel-theme')||'newyear';
 resize();
 window.addEventListener('keydown', event => {
   if (event.target && ['INPUT', 'TEXTAREA'].includes(event.target.tagName)) return;

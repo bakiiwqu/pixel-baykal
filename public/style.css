@@ -78,3 +78,60 @@ body[data-theme="sunset"]{--panel:#fff0e7;--ink:#7b3f35}
 #brushPicker.brush-picker button.selected{background:var(--accent)!important;color:#fff!important}
 #brushPicker.brush-picker button.locked,#brushPicker.brush-picker button:disabled{opacity:.4!important}
 @media(max-width:600px){#brushControl.brush-control{right:8px!important;bottom:calc(72px + env(safe-area-inset-bottom))!important}#brushToggle.brush-toggle{width:36px!important;height:36px!important;min-width:36px!important}#brushPicker.brush-picker{width:44px!important}#brushPicker.brush-picker button{min-height:28px!important;font-size:9px!important}}
+
+
+/* PixelBaykal 7.7: New Year 2027 winter celebration theme */
+body[data-theme="newyear"]{
+  color-scheme:dark;
+  --ink:#f4f0e7;--muted:#b9c7d8;--line:rgba(232,205,143,.22);
+  --sea:#0b1b31;--land:#f8f5ed;--accent:#d7ae59;--accent-dark:#9e263c;
+  --panel:rgba(17,35,59,.96);--shadow:0 16px 48px rgba(0,0,0,.34);
+  background:#0b1b31;color:#f4f0e7;
+}
+body[data-theme="newyear"]::before{
+  content:"";position:fixed;inset:0;z-index:999;pointer-events:none;opacity:.62;
+  background-image:radial-gradient(2px 2px at 7% 18%,#fff 98%,transparent),radial-gradient(1.5px 1.5px at 19% 72%,#dcecff 98%,transparent),radial-gradient(2px 2px at 37% 34%,#fff 98%,transparent),radial-gradient(1.5px 1.5px at 54% 82%,#fff 98%,transparent),radial-gradient(2px 2px at 73% 22%,#dcecff 98%,transparent),radial-gradient(1.5px 1.5px at 88% 61%,#fff 98%,transparent),radial-gradient(2px 2px at 96% 9%,#fff 98%,transparent);
+  background-size:310px 260px;animation:pbSnowDrift 34s linear infinite;
+}
+@keyframes pbSnowDrift{from{background-position:0 -260px}to{background-position:0 520px}}
+body[data-theme="newyear"] .topbar{
+  color:#fff7e8;background:linear-gradient(105deg,rgba(13,31,54,.97),rgba(31,48,72,.96) 55%,rgba(74,25,44,.96));
+  border-bottom:1px solid rgba(226,190,112,.45);box-shadow:0 5px 22px #06132666;
+}
+body[data-theme="newyear"] .topbar::after{content:"";position:absolute;left:0;right:0;bottom:-3px;height:5px;pointer-events:none;background:radial-gradient(circle at 8% 50%,#e7bd63 0 2px,transparent 3px),radial-gradient(circle at 22% 50%,#b52d49 0 2px,transparent 3px),radial-gradient(circle at 38% 50%,#e7bd63 0 2px,transparent 3px),radial-gradient(circle at 54% 50%,#2b9b73 0 2px,transparent 3px),radial-gradient(circle at 70% 50%,#e7bd63 0 2px,transparent 3px),radial-gradient(circle at 86% 50%,#b52d49 0 2px,transparent 3px),linear-gradient(90deg,#b52d49,#e7bd63,#258363,#b52d49);background-size:100% 5px;filter:drop-shadow(0 1px 4px #e8c46a)}
+body[data-theme="newyear"] .brand-mark{background:linear-gradient(145deg,#b52d49,#751d35);border:1px solid #e7c36f;box-shadow:0 0 16px #d9ad5b55}
+body[data-theme="newyear"] .brand-mark i{background:linear-gradient(135deg,#fff9e9,#eacb82)}
+body[data-theme="newyear"] .brand-name{color:#fff4df}
+body[data-theme="newyear"] .brand-name>span{color:#e9c36f}
+body[data-theme="newyear"] .brand-name small{color:#c5b38d}
+body[data-theme="newyear"] .live-stats,body[data-theme="newyear"] .live-stats b{color:#e7d9bd}
+body[data-theme="newyear"] .profile-button{background:#1b304b;color:#fff1d5;border-color:#b88e4d}
+body[data-theme="newyear"] .avatar-wrap{background:#8f263d;color:#fff0d1}
+body[data-theme="newyear"] #mapStage{background:radial-gradient(ellipse at 50% 8%,#1c3858 0,#0b1b31 68%)}
+body[data-theme="newyear"] .map-status,body[data-theme="newyear"] .map-hint{background:rgba(17,38,62,.9);border-color:rgba(231,194,113,.45);color:#f1dcae;box-shadow:0 5px 22px #0005}
+body[data-theme="newyear"] #coordinates{color:#c4d4e3}
+body[data-theme="newyear"] .zoom-controls button{background:#172d49;color:#f2d38e;border-color:#b18a50;box-shadow:0 4px 16px #0005}
+body[data-theme="newyear"] .bottom-dock{background:linear-gradient(120deg,rgba(18,39,64,.97),rgba(57,31,48,.97));border:1px solid #c49a58;box-shadow:0 9px 32px #0008, inset 0 0 0 1px #fff1}
+body[data-theme="newyear"] .dock-button{color:#d6c8ad}
+body[data-theme="newyear"] .dock-button.active{background:linear-gradient(135deg,#8f263d,#b43b4e);color:#fff2d4;box-shadow:inset 0 0 0 1px #e8c579}
+body[data-theme="newyear"] .floating-panel,body[data-theme="newyear"] .modal-card{background:linear-gradient(145deg,rgba(23,44,69,.98),rgba(39,34,54,.98));color:#f7efdf;border:1px solid rgba(221,185,111,.5);box-shadow:0 18px 55px #0008}
+body[data-theme="newyear"] .panel-head{border-bottom-color:#b58d553d}
+body[data-theme="newyear"] .panel-head small,body[data-theme="newyear"] .panel-foot,body[data-theme="newyear"] .public-profile-heading small{color:#c2c5cf}
+body[data-theme="newyear"] .close-panel,body[data-theme="newyear"] .modal-close{background:#48283b;color:#f6d99c}
+body[data-theme="newyear"] .palette-footer{border-top-color:#b58d553d;color:#c4b58f}
+body[data-theme="newyear"] .palette-footer b{color:#f3d58e}
+body[data-theme="newyear"] .swatch.selected{outline-color:#e9c36f}
+body[data-theme="newyear"] .chat-form input,body[data-theme="newyear"] .feature-card input,body[data-theme="newyear"] .feature-card textarea,body[data-theme="newyear"] .feature-card select,body[data-theme="newyear"] .auth-card input{background:#10243d;color:#fff4df;border-color:#806c58}
+body[data-theme="newyear"] .feature-tabs{background:#172d49}
+body[data-theme="newyear"] .feature-tabs button,body[data-theme="newyear"] .feature-card button:not(.modal-close){background:#263d57;color:#f4dfb0;border-color:#8d704b}
+body[data-theme="newyear"] .feature-row{background:#142a44;border-color:#8b714d;color:#f6eddb}
+body[data-theme="newyear"] .feature-row small,body[data-theme="newyear"] .feature-card label{color:#d4c9b7}
+body[data-theme="newyear"] .brush-toggle,body[data-theme="newyear"] .brush-picker{background:#172d49!important;border-color:#d5ad65!important;color:#f8e4b4!important}
+body[data-theme="newyear"] .brush-picker button{background:#253c57!important;color:#f2dfba!important}
+body[data-theme="newyear"] .brush-picker button.selected{background:#a52e48!important;color:#fff4d8!important}
+body[data-theme="newyear"] .holiday-banner{position:absolute;top:14px;left:50%;transform:translateX(-50%);z-index:4;display:flex;align-items:center;gap:8px;padding:7px 14px;border:1px solid #d5b36e;border-radius:999px;background:linear-gradient(110deg,rgba(91,26,47,.94),rgba(24,54,75,.96),rgba(31,91,68,.92));color:#ffe8b0;font-size:10px;font-weight:950;letter-spacing:.13em;white-space:nowrap;box-shadow:0 5px 22px #0006,inset 0 0 12px #fff1}
+body[data-theme="newyear"] .holiday-banner>span{color:#f7d77e;font-size:13px}
+body[data-theme="newyear"] .holiday-banner small{display:none;color:#d4c39e;font-size:7px;letter-spacing:.16em}
+body[data-theme="newyear"] .map-hint{bottom:98px}
+@media(min-width:700px){body[data-theme="newyear"] .holiday-banner{top:15px;gap:10px;padding:8px 17px}body[data-theme="newyear"] .holiday-banner small{display:inline}}
+@media(max-width:430px){body[data-theme="newyear"] .holiday-banner{top:54px;font-size:9px;padding:6px 10px}body[data-theme="newyear"] .map-status{top:12px;left:9px;padding:7px 9px;font-size:8px}}

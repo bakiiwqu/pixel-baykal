@@ -7,7 +7,7 @@
   <meta name="description" content="PixelBaykal: Gerçek dünya haritasını herkesle birlikte piksellerle boya.">
   <title>PixelBaykal | Dünya senin tuvalin</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231f747b'/%3E%3Cpath d='M15 15h15v15H15zm19 0h15v15H34zM15 34h15v15H15zm19 0h15v15H34z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/style.css?v=6.3.0">
+  <link rel="stylesheet" href="/style.css?v=6.7.0">
 </head>
 <body>
   <header class="topbar">
@@ -64,14 +64,14 @@
       <button id="paletteToggle" class="dock-button" aria-label="Renkleri aç"><span class="dock-color" id="dockColor"></span><small>Renk</small></button>
       <button id="chatToggle" class="dock-button" aria-label="Sohbeti aç"><span class="dock-icon">▤<i id="chatUnread" hidden></i></span><small>Sohbet</small></button>
       <button id="leaderToggle" class="dock-button" aria-label="Liderlik tablosunu aç"><span class="dock-icon">♛</span><small>Liderler</small></button>
-      <button id="pencilToggle" class="dock-button" aria-label="Kalem modunu aç"><span class="dock-icon">✎</span><small>Kalem</small></button>
+      <button id="pencilToggle" class="dock-button" aria-label="Kalem modunu aç"><span class="dock-icon">✎</span><small>Kalem</small></button><div id="paintModeMenu" class="paint-mode-menu" hidden><button data-paint-mode="normal">Normal</button><button data-paint-mode="template">Şablon</button></div>
     </nav>
-    <div id="brushPicker" class="brush-picker" hidden><small FIRÇA</small><button data-brush="1" class="selected">1×1</button><button data-brush="3" disabled>3×3</button><button data-brush="5" disabled>5×5</button></div>
+    <div id="brushPicker" class="brush-picker" hidden><small FIRÇA</small><button data-brush="1" class="selected">1×1</button><button data-brush="3" disabled title="10.000 piksel yerleştir">3×3 <small>10K</small></button><button data-brush="5" disabled title="50.000 piksel yerleştir">5×5 <small>50K</small></button></div>
   </main>
 
   <div id="profileModal" class="modal hidden">
     <section class="modal-card profile-card">
-      <button class="modal-close" data-close="profileModal" aria-label="Kapat">×</button>
+      <button class="modal-close" data-close="profileModal" aria-label="Kapat">×</button><button id="profileMenuButton" class="profile-menu-button" type="button">☰ Menü</button>
       <div id="profileBannerPreview" class="profile-banner"><label for="bannerInput" class="banner-edit">Banner değiştir</label><input id="bannerInput" type="file" accept="image/png,image/jpeg,image/webp" hidden></div>
       <div class="profile-avatar-wrap"><img id="profileAvatarPreview" alt="Profil fotoğrafı" hidden><span id="profileAvatarLetter">?</span><label id="avatarEdit" for="avatarInput" class="avatar-edit" title="Profil fotoğrafını değiştir">＋</label><input id="avatarInput" type="file" accept="image/png,image/jpeg,image/webp" hidden></div>
       <h2 id="profileTitle">PixelBaykal</h2><p id="profileSubtitle">Dünyada kendi izini bırak.</p><small id="profileUsername" class="profile-username"></small>
@@ -89,6 +89,9 @@
     </section>
   </div>
 
+
+  <div id="featureModal" class="modal hidden"><section class="modal-card feature-card"><button class="modal-close" data-close="featureModal">×</button><h2>PixelBaykal Topluluk</h2><div id="featureContent"></div></section></div>
+  <div id="featureModal" class="modal hidden"><section class="modal-card feature-card"><button class="modal-close" data-close="featureModal">×</button><h2>PixelBaykal Topluluk</h2><div id="featureContent"></div></section></div>
   <div id="authModal" class="modal hidden">
     <form id="authForm" class="modal-card auth-card">
       <button type="button" class="modal-close" data-close="authModal" aria-label="Kapat">×</button>
@@ -105,7 +108,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/socket.io/socket.io.js"></script>
-  <script src="/land-data.js?v=6.4.0"></script>
-  <script src="/app.js?v=6.4.0"></script>
+  <script src="/land-data.js?v=6.7.0"></script>
+  <script src="/app.js?v=6.7.0"></script>
 </body>
 </html>

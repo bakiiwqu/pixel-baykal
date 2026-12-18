@@ -28,3 +28,29 @@
 .profile-card.owner-custom-bg{background-size:cover;background-position:center;background-repeat:no-repeat}
 .owner-upload-label{display:block!important;text-align:center;padding:12px!important;margin:8px 0!important;border:1px dashed #c9ad67;border-radius:10px;background:#fffdf5;color:#85621f!important;font-size:11px!important;font-weight:900!important;cursor:pointer}
 .owner-gallery-help{display:block;color:#9a8c6b;font-size:9px;line-height:1.45;margin:0 0 9px}
+
+.feature-card{width:min(94vw,620px);max-height:88vh;overflow:auto;padding:24px}
+.feature-card h2{margin:0 0 16px;text-align:center}
+.feature-card label{display:block;margin:10px 0;color:var(--ink,#315d5a);font-size:14px}
+.feature-card input,.feature-card textarea,.feature-card select{display:block;width:100%;padding:11px;border:1px solid #c9ded9;border-radius:10px;background:#fff;color:#244}
+.feature-tabs{display:flex;gap:6px;overflow-x:auto;padding:8px 0;position:sticky;top:0;background:#f7fffc;z-index:2}
+.feature-tabs button,.feature-card button:not(.modal-close){border:1px solid #c9ded9;border-radius:10px;padding:9px 12px;background:#eaf8f4;color:#245d5a;white-space:nowrap}
+#featureView{padding:10px 0}
+.feature-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.feature-row{display:flex;align-items:center;gap:10px;padding:10px;margin:8px 0;border:1px solid #d5e4df;border-radius:12px;background:#ffffffc9}
+.feature-row img{width:64px;height:64px;object-fit:cover;border-radius:8px}
+.feature-row span{flex:1;min-width:0;overflow-wrap:anywhere}
+.feature-row small{display:block;color:#688}
+body[data-theme="dark"]{--panel:#202a32;--ink:#e7f1f2;background:#172027;color:#e7f1f2}
+body[data-theme="dark"] .topbar,body[data-theme="dark"] .bottom-dock,body[data-theme="dark"] .floating-panel,body[data-theme="dark"] .modal-card{background:#202a32;color:#e7f1f2}
+body[data-theme="dark"] .feature-tabs{background:#202a32}
+body[data-theme="ocean"]{--panel:#d9f4ff;--ink:#164c68}
+body[data-theme="sunset"]{--panel:#fff0e7;--ink:#7b3f35}
+.brush-picker button:disabled{opacity:.5}
+.brush-picker button small{display:block;font-size:9px}
+
+.feature-card{width:min(94vw,620px);max-height:88vh;overflow:auto;padding:24px}.feature-card h2{margin:0 0 16px;text-align:center}.feature-card label{display:block;margin:10px 0;color:var(--ink,#315d5a);font-size:14px}.feature-card input,.feature-card textarea,.feature-card select{display:block;width:100%;padding:11px;border:1px solid #c9ded9;border-radius:10px;background:#fff;color:#244}.feature-tabs{display:flex;gap:6px;overflow-x:auto;padding:8px 0;position:sticky;top:0;background:#f7fffc;z-index:2}.feature-tabs button,.feature-card button:not(.modal-close){border:1px solid #c9ded9;border-radius:10px;padding:9px 12px;background:#eaf8f4;color:#245d5a;white-space:nowrap}#featureView{padding:10px 0}.feature-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.feature-row{display:flex;align-items:center;gap:10px;padding:10px;margin:8px 0;border:1px solid #d5e4df;border-radius:12px;background:#ffffffc9}.feature-row img{width:64px;height:64px;object-fit:cover;border-radius:8px}.feature-row span{flex:1;min-width:0;overflow-wrap:anywhere}.feature-row small{display:block;color:#688}body[data-theme="dark"]{background:#172027;color:#e7f1f2}body[data-theme="dark"] .topbar,body[data-theme="dark"] .bottom-dock,body[data-theme="dark"] .floating-panel,body[data-theme="dark"] .modal-card{background:#202a32;color:#e7f1f2}body[data-theme="dark"] .feature-tabs{background:#202a32}body[data-theme="ocean"]{background:#d9f4ff}body[data-theme="sunset"]{background:#fff0e7}.brush-picker button:disabled{opacity:.5}.brush-picker button small{display:block;font-size:9px}
+
+.profile-menu-button{position:absolute;top:18px;left:18px;border:1px solid #c9ded9;border-radius:10px;padding:8px 12px;background:#effaf6;color:#28635e;z-index:2}
+
+.paint-mode-menu{position:fixed;right:18px;bottom:112px;z-index:30;display:flex;gap:8px;padding:8px;background:#f4fffb;border:1px solid #c6ded8;border-radius:14px;box-shadow:0 8px 28px #245a5433}.paint-mode-menu[hidden]{display:none}.paint-mode-menu button{border:0;border-radius:9px;padding:10px 14px;background:#dff5ee;color:#245d5a;font-weight:700}

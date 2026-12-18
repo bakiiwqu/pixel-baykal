@@ -30,6 +30,9 @@ let energy = 500;
 let energyUpdatedAt = Date.now();
 let pencilMode = false;
 let brushSize = 1;
+let featureData={templates:[],clans:[],posts:[],clan:null};
+let activeTemplate=null, templateImage=null, templateMode=false;
+let templateDrag=null, templateMoveMode=false;
 let replyToId = null;
 let drawCancelled = false;
 let lastPencilCell = '';
@@ -192,6 +195,10 @@ function draw() {
     }
   }
 
+  if(activeTemplate && templateImage?.complete && templateMode){
+    ctx.save(); ctx.translate(width/2-camera.x*camera.zoom,height/2-camera.y*camera.zoom); ctx.scale(camera.zoom,camera.zoom); ctx.globalAlpha=0.4; ctx.imageSmoothingEnabled=false; ctx.drawImage(templateImage,activeTemplate.x,activeTemplate.y,activeTemplate.width,activeTemplate.height); ctx.restore();
+  }
+
   // Pixels use world coordinates, so only this layer receives the camera transform.
   ctx.save();
   ctx.translate(width / 2 - camera.x * camera.zoom, height / 2 - camera.y * camera.zoom);
@@ -207,7 +214,7 @@ function draw() {
   const center = screenToWorld(width / 2, height / 2);
   const longitude = center.x / WORLD_SIZE * 360 - 180;
   const latitude = 85 - ((center.y - WORLD_SIZE * 0.25) / (WORLD_SIZE * 0.5)) * 170;
-  document.getElementById('coordinates').textContent = `${latitude.toFixed(1)}°, ${longitude.toFixed(1)}°`;
+  document.getElementById('coordinates').textContent = `X: ${Math.floor(center.x)} · Y: ${Math.floor(center.y)}`;
 }
 function requestViewport() {
   clearTimeout(viewTimer);
@@ -252,7 +259,14 @@ function placeAt(screenX, screenY) {
   const cell = `${point.x},${point.y}`;
   if (cell === lastPencilCell && Date.now() - lastPencilSentAt < 70) return;
   lastPencilCell = cell; lastPencilSentAt = Date.now();
-  socket.emit('pixel:place', { x: point.x, y: point.y, color: selectedColor, brushSize });
+  let color=selectedColor;
+  if(templateMode && activeTemplate && templateImage?.complete){
+    const ix=Math.floor((point.x-activeTemplate.x)/activeTemplate.width*templateImage.naturalWidth);
+    const iy=Math.floor((point.y-activeTemplate.y)/activeTemplate.height*templateImage.naturalHeight);
+    if(ix<0||iy<0||ix>=templateImage.naturalWidth||iy>=templateImage.naturalHeight){toast('Şablonun dışına çıktın.');return;}
+    const sample=document.createElement('canvas');sample.width=sample.height=1;const sc=sample.getContext('2d',{willReadFrequently:true});sc.drawImage(templateImage,ix,iy,1,1,0,0,1,1);const d=sc.getImageData(0,0,1,1).data;if(d[3]<20)return;color='#'+[d[0],d[1],d[2]].map(v=>v.toString(16).padStart(2,'0')).join('');
+  }
+  socket.emit('pixel:place', { x: point.x, y: point.y, color, brushSize });
 }
 
 function updateEnergyUI() {
@@ -298,13 +312,14 @@ function setAccount(nextAccount) {
   document.getElementById('profileTitle').textContent = account?.nickname || username || 'PixelBaykal';
   const profileCard=document.querySelector('.profile-card');
   profileCard.className='modal-card profile-card font-'+(account?.font||'default');
-  const avatarFrame=document.querySelector('.profile-avatar-wrap'); avatarFrame.className='profile-avatar-wrap'+(account?.owner&&account?.frame&&account.frame!=='none'?' frame-'+account.frame:'');
-  const bannerStyle=document.getElementById('profileBannerPreview'); bannerStyle.className='profile-banner bg-'+(account?.owner?(account?.profileBackground||'mint'):'mint');
-  profileCard.classList.toggle('owner-custom-bg', Boolean(account?.owner && account?.profileBackgroundImage));
-  profileCard.style.backgroundImage = account?.owner && account?.profileBackgroundImage
+  const avatarFrame=document.querySelector('.profile-avatar-wrap'); avatarFrame.className='profile-avatar-wrap'+(['owner','admin','moderator'].includes(account?.role)&&account?.frame&&account.frame!=='none'?' frame-'+account.frame:'');
+  const bannerStyle=document.getElementById('profileBannerPreview'); bannerStyle.className='profile-banner bg-'+(['owner','admin','moderator'].includes(account?.role)?(account?.profileBackground||'mint'):'mint');
+  profileCard.classList.toggle('owner-custom-bg', Boolean(['owner','admin','moderator'].includes(account?.role) && account?.profileBackgroundImage));
+  profileCard.style.backgroundImage = ['owner','admin','moderator'].includes(account?.role) && account?.profileBackgroundImage
     ? `linear-gradient(rgba(250,254,251,.78),rgba(250,254,251,.9)),url(\"${account.profileBackgroundImage}\")` : '';
-  document.getElementById('ownerBadge').hidden=!account?.owner;
-  document.getElementById('ownerGallery').hidden=!account?.owner;
+  document.getElementById('ownerBadge').hidden=!(account && ['owner','admin','moderator'].includes(account.role));
+  document.getElementById('ownerBadge').textContent=account?.owner?'✦ OWNER':account?.role==='admin'?'✦ ADMIN':account?.role==='moderator'?'✦ MOD':'✦';
+  document.getElementById('ownerGallery').hidden=!(account && ['owner','admin','moderator'].includes(account.role));
   if(document.getElementById('fontInput')) document.getElementById('fontInput').value=account?.font||'default';
   if(document.getElementById('frameInput')) document.getElementById('frameInput').value=account?.frame||'none';
   if(document.getElementById('profileBackgroundInput')) document.getElementById('profileBackgroundInput').value=account?.profileBackground||'mint';
@@ -342,6 +357,7 @@ function setAccount(nextAccount) {
   document.getElementById('avatarEdit').hidden = !account;
   document.getElementById('profileEditor').hidden = !account;
   if (account) {
+    actions.append(makeActionButton('Menü / Şablonlar / Klanlar / Gönderiler', '', () => { closeModal('profileModal'); document.getElementById('featureModal').classList.remove('hidden'); loadFeatures(); }));
     if (account.role === 'admin' || account.owner) actions.append(makeActionButton('Moderasyon paneli', '', () => { location.href = '/admin.html'; }));
     actions.append(makeActionButton('Çıkış yap', 'danger', logout));
   } else {
@@ -458,7 +474,61 @@ async function logout() {
   toast('Çıkış yapıldı.');
 }
 
+
+async function featureApi(url,method='GET',body=null){
+ const opts={method,headers:{Authorization:`Bearer ${savedToken}`}};
+ if(body){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body);}
+ return apiJson(url,opts);
+}
+async function loadFeatures(){
+ try{featureData=await featureApi('/api/features');renderFeatures();}catch(e){toast(e.message);}
+}
+function featureImage(file,max=512){
+ return new Promise((resolve,reject)=>{const img=new Image(),u=URL.createObjectURL(file);img.onload=()=>{const scale=Math.min(1,max/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.width*scale));c.height=Math.max(1,Math.round(img.height*scale));c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);resolve({data:c.toDataURL('image/webp',.72),width:c.width,height:c.height});};img.onerror=reject;img.src=u;});
+}
+function renderFeatures(){
+ const root=document.getElementById('featureContent'); if(!root)return;
+ const templates=featureData.templates||[],clans=featureData.clans||[],posts=featureData.posts||[];
+ root.innerHTML=`<div class="feature-tabs"><button data-ft="templates">Şablonlar</button><button data-ft="clans">Klanlar</button><button data-ft="posts">Gönderiler</button><button data-ft="settings">Ayarlar</button>${account?.owner?'<button data-ft="staff">Yetkiler</button>':''}</div><div id="featureView"></div>`;
+ root.querySelectorAll('[data-ft]').forEach(b=>b.onclick=()=>showFeatureTab(b.dataset.ft)); showFeatureTab('templates');
+}
+function showFeatureTab(tab){
+ const v=document.getElementById('featureView');if(!v)return;
+ if(tab==='templates'){
+  v.innerHTML=`<h3>Şablonlarım</h3><p>Görsel yükle, X/Y koordinatı veya harita üzerinde konum belirle.</p><div class="feature-grid"><button id="tplSmaller">Boyutu küçült</button><button id="tplLarger">Boyutu büyüt</button></div><label>Şablon adı<input id="tplName" placeholder="Şablon adı"></label><label>Görsel<input id="tplFile" type="file" accept="image/png,image/jpeg,image/webp"></label><div class="feature-grid"><label>X<input id="tplX" type="number" value="${Math.floor(camera.x)}"></label><label>Y<input id="tplY" type="number" value="${Math.floor(camera.y)}"></label><label>Genişlik<input id="tplW" type="number" value="256" min="1" max="2048"></label><label>Yükseklik<input id="tplH" type="number" value="256" min="1" max="2048"></label></div><button id="tplSave" class="primary-button">Şablonu kaydet</button><div id="tplList"></div>`;
+  const list=document.getElementById('tplList');(featureData.templates||[]).forEach(t=>{const row=document.createElement('div');row.className='feature-row';row.innerHTML=`<img src="${t.image}"><span>${escapeFeature(t.name)}<small>${t.x}, ${t.y} · ${t.width}×${t.height}</small></span>`;const use=document.createElement('button');use.textContent='Kullan';use.onclick=()=>activateTemplate(t);const del=document.createElement('button');del.textContent='Sil';del.onclick=async()=>{await featureApi('/api/templates/'+t.id,'DELETE');await loadFeatures();showFeatureTab('templates');};const move=document.createElement('button');move.textContent='Haritada ayarla';move.onclick=()=>{activateTemplate(t);templateMoveMode=true;toast('Haritada dokunarak konum belirle.');};row.append(use,move,del);list.append(row);});
+  document.getElementById('tplSmaller').onclick=async()=>{if(!activeTemplate){toast('Önce bir şablon seç.');return;}activeTemplate.width=Math.max(16,Math.round(activeTemplate.width*.9));activeTemplate.height=Math.max(16,Math.round(activeTemplate.height*.9));await featureApi('/api/templates/'+activeTemplate.id,'PUT',{x:activeTemplate.x,y:activeTemplate.y,width:activeTemplate.width,height:activeTemplate.height});draw();toast('Şablon küçültüldü.');};
+  document.getElementById('tplLarger').onclick=async()=>{if(!activeTemplate){toast('Önce bir şablon seç.');return;}activeTemplate.width=Math.min(2048,Math.round(activeTemplate.width*1.1));activeTemplate.height=Math.min(2048,Math.round(activeTemplate.height*1.1));await featureApi('/api/templates/'+activeTemplate.id,'PUT',{x:activeTemplate.x,y:activeTemplate.y,width:activeTemplate.width,height:activeTemplate.height});draw();toast('Şablon büyütüldü.');};
+  document.getElementById('tplSmaller').onclick=async()=>{if(!activeTemplate){toast('Önce bir şablon seç.');return;}activeTemplate.width=Math.max(16,Math.round(activeTemplate.width*.9));activeTemplate.height=Math.max(16,Math.round(activeTemplate.height*.9));await featureApi('/api/templates/'+activeTemplate.id,'PUT',{x:activeTemplate.x,y:activeTemplate.y,width:activeTemplate.width,height:activeTemplate.height});draw();toast('Şablon küçültüldü.');};
+  document.getElementById('tplLarger').onclick=async()=>{if(!activeTemplate){toast('Önce bir şablon seç.');return;}activeTemplate.width=Math.min(2048,Math.round(activeTemplate.width*1.1));activeTemplate.height=Math.min(2048,Math.round(activeTemplate.height*1.1));await featureApi('/api/templates/'+activeTemplate.id,'PUT',{x:activeTemplate.x,y:activeTemplate.y,width:activeTemplate.width,height:activeTemplate.height});draw();toast('Şablon büyütüldü.');};
+  document.getElementById('tplSave').onclick=async()=>{try{const f=document.getElementById('tplFile').files[0];if(!f)throw Error('Önce görsel seç.');const im=await featureImage(f,512);await featureApi('/api/templates','POST',{name:document.getElementById('tplName').value,image:im.data,x:Number(document.getElementById('tplX').value),y:Number(document.getElementById('tplY').value),width:Number(document.getElementById('tplW').value),height:Number(document.getElementById('tplH').value)});toast('Şablon kaydedildi.');await loadFeatures();showFeatureTab('templates');}catch(e){toast(e.message);}};
+ }else if(tab==='clans'){
+  v.innerHTML=`<h3>Klanlar</h3><p>Klan kurmak için 100.000, katılmak için 25.000 toplam piksel gerekir. Her oyuncu tek klana üye olabilir.</p>${featureData.clan?`<h3>${escapeFeature(featureData.clan.name)}</h3><p>${escapeFeature(featureData.clan.description||'')}</p><p>${featureData.clan.members.length} üye</p><button id="leaveClan">Klandan ayrıl</button>`:`<label>Klan adı<input id="clanName" maxlength="24"></label><label>Açıklama<input id="clanDesc" maxlength="160"></label><button id="createClan">Klan kur</button>`}<div id="clanList"></div>`;
+  if(featureData.clan)document.getElementById('leaveClan').onclick=async()=>{try{await featureApi('/api/clans/leave','POST',{});await loadFeatures();}catch(e){toast(e.message);}};
+  else document.getElementById('createClan').onclick=async()=>{try{await featureApi('/api/clans','POST',{name:document.getElementById('clanName').value,description:document.getElementById('clanDesc').value});toast('Klan kuruldu.');await loadFeatures();}catch(e){toast(e.message);}};
+  const list=document.getElementById('clanList');(featureData.clans||[]).forEach(c=>{const r=document.createElement('div');r.className='feature-row';r.innerHTML=`<span><b>${escapeFeature(c.name)}</b><small>${c.members} üye · ${escapeFeature(c.description||'')}</small></span>`;const b=document.createElement('button');b.textContent='Katıl';b.onclick=async()=>{try{await featureApi('/api/clans/'+c.id+'/join','POST',{});toast('Klana katıldın.');await loadFeatures();}catch(e){toast(e.message);}};if(!featureData.clan)r.append(b);list.append(r);});
+ }else if(tab==='posts'){
+  v.innerHTML=`<h3>Topluluk gönderileri</h3><label>Başlık<input id="postTitle" maxlength="40"></label><label>Açıklama<textarea id="postDesc" maxlength="240"></textarea></label><label>Şablon görseli<input id="postFile" type="file" accept="image/png,image/jpeg,image/webp"></label><button id="postPublish">Yayınla</button><div id="postList"></div>`;
+  document.getElementById('postPublish').onclick=async()=>{try{const f=document.getElementById('postFile').files[0];if(!f)throw Error('Görsel seç.');const im=await featureImage(f,512);await featureApi('/api/posts','POST',{title:document.getElementById('postTitle').value,description:document.getElementById('postDesc').value,image:im.data});toast('Gönderi yayınlandı.');await loadFeatures();showFeatureTab('posts');}catch(e){toast(e.message);}};
+  const list=document.getElementById('postList');(featureData.posts||[]).forEach(p=>{const r=document.createElement('div');r.className='feature-row';r.innerHTML=`<img src="${p.image}"><span><b>${escapeFeature(p.title)}</b><small>${escapeFeature(p.author)} · ${escapeFeature(p.description||'')}</small></span>`;const b=document.createElement('button');b.textContent='Şablonlarıma ekle';b.onclick=async()=>{try{await featureApi('/api/posts/'+p.id+'/add-template','POST',{x:Math.floor(camera.x),y:Math.floor(camera.y)});toast('Şablonlarına eklendi.');await loadFeatures();}catch(e){toast(e.message);}};r.append(b);list.append(r);});
+ }else if(tab==='settings'){
+  v.innerHTML=`<h3>Görünüm</h3><label>Arayüz teması<select id="themeChoice"><option value="mint">Mint</option><option value="dark">Koyu</option><option value="ocean">Okyanus</option><option value="sunset">Gün batımı</option></select></label><p>Tema seçimi bu cihazda saklanır.</p>`;
+  const sel=document.getElementById('themeChoice');sel.value=localStorage.getItem('pixel-theme')||'mint';sel.onchange=()=>{document.body.dataset.theme=sel.value;localStorage.setItem('pixel-theme',sel.value);};
+ }else if(tab==='staff'){
+  v.innerHTML=`<h3>Yetki yönetimi</h3><label>Kullanıcı adı<input id="staffName"></label><label>Rol<select id="staffRole"><option value="player">Oyuncu</option><option value="moderator">Moderatör</option><option value="admin">Admin</option></select></label><button id="staffSave">Yetkiyi kaydet</button><hr><label>Banlanacak kullanıcı<input id="banName"></label><button id="banUser">Kalıcı ban</button><button id="unbanUser">Banı kaldır</button>`;
+  document.getElementById('staffSave').onclick=async()=>{try{await featureApi('/api/owner/role','POST',{username:document.getElementById('staffName').value,role:document.getElementById('staffRole').value});toast('Yetki güncellendi.');}catch(e){toast(e.message);}};
+  document.getElementById('banUser').onclick=async()=>{try{await featureApi('/api/owner/ban','POST',{username:document.getElementById('banName').value});toast('Oyuncu banlandı.');}catch(e){toast(e.message);}};
+  document.getElementById('unbanUser').onclick=async()=>{try{await featureApi('/api/owner/ban','POST',{username:document.getElementById('banName').value,unban:true});toast('Ban kaldırıldı.');}catch(e){toast(e.message);}};
+ }
+}
+function escapeFeature(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function activateTemplate(t){
+ activeTemplate=t;templateMode=true;templateImage=new Image();templateImage.onload=draw;templateImage.src=t.image;
+ document.getElementById('featureModal').classList.add('hidden');toast('Şablon modu açık. Kalem menüsünden Şablon seçili.');draw();
+}
+
 document.getElementById('profileButton').addEventListener('click', () => document.getElementById('profileModal').classList.remove('hidden'));
+document.getElementById('profileMenuButton').addEventListener('click',()=>{if(!isLoggedIn){openAuth();return;}closeModal('profileModal');document.getElementById('featureModal').classList.remove('hidden');loadFeatures();});
 document.getElementById('avatarInput').addEventListener('change', async event => {
   const file = event.target.files?.[0];
   if (!file) return;
@@ -505,7 +575,7 @@ document.getElementById('bannerInput').addEventListener('change', async event =>
 });
 document.getElementById('ownerBackgroundInput').addEventListener('change', async event => {
   const file = event.target.files?.[0]; if (!file) return;
-  if (!account?.owner) { toast('Bu özellik yalnızca Owner hesabına açık.'); event.target.value=''; return; }
+  if (!account || !['owner','admin','moderator'].includes(account.role)) { toast('Bu özellik yetkili hesaplara açık.'); event.target.value=''; return; }
   if (!/^image\/(png|jpeg|webp)$/.test(file.type)) { toast('PNG, JPG veya WEBP seç.'); event.target.value=''; return; }
   try {
     const image = new Image(); const url = URL.createObjectURL(file);
@@ -549,8 +619,13 @@ document.getElementById('paletteToggle').addEventListener('click', () => toggleP
 document.getElementById('chatToggle').addEventListener('click', () => togglePanel('chatPanel'));
 document.getElementById('leaderToggle').addEventListener('click', () => togglePanel('leaderPanel'));
 document.getElementById('pencilToggle').addEventListener('click', () => { pencilMode=!pencilMode; document.getElementById('pencilToggle').classList.toggle('active',pencilMode); document.getElementById('brushPicker').hidden=!pencilMode; document.getElementById('mapHint').textContent=pencilMode?'Kalem açık · Tek parmakla çiz, iki parmakla yakınlaştır':'Renk seç · Karaya dokun'; toast(pencilMode?'Kalem modu açıldı':'Kalem modu kapatıldı'); });
-function updateBrushOptions(){const count=Number(account?.pixelsPlaced||0);document.querySelectorAll('[data-brush]').forEach(btn=>{const size=Number(btn.dataset.brush);const unlocked=size===1||(size===3&&count>=10000)||(size===5&&count>=50000);btn.disabled=!unlocked;btn.classList.toggle('selected',size===brushSize);});if(![1,3,5].includes(brushSize)||(brushSize===3&&count<10000)||(brushSize===5&&count<50000))brushSize=1;}
-document.querySelectorAll('[data-brush]').forEach(btn=>btn.addEventListener('click',()=>{if(btn.disabled)return;brushSize=Number(btn.dataset.brush);updateBrushOptions();toast(`${brushSize}×${brushSize} fırça seçildi`);}));
+function showPaintModeMenu(){document.getElementById('paintModeMenu').hidden=false;}
+document.getElementById('pencilToggle').addEventListener('contextmenu',e=>{e.preventDefault();showPaintModeMenu();});
+document.getElementById('pencilToggle').addEventListener('touchstart',()=>{window.__pencilHold=setTimeout(showPaintModeMenu,550);},{passive:true});
+['touchend','touchcancel'].forEach(ev=>document.getElementById('pencilToggle').addEventListener(ev,()=>clearTimeout(window.__pencilHold)));
+document.querySelectorAll('[data-paint-mode]').forEach(btn=>btn.addEventListener('click',()=>{if(btn.dataset.paintMode==='template'&&!activeTemplate){toast('Önce profil menüsünden bir şablon seç.');return;}templateMode=btn.dataset.paintMode==='template';document.getElementById('paintModeMenu').hidden=true;toast(templateMode?'Şablon modu seçildi':'Normal kalem seçildi');draw();}));
+function updateBrushOptions(){const count=Number(account?.pixelsPlaced||0);document.querySelectorAll('[data-brush]').forEach(btn=>{const size=Number(btn.dataset.brush);const unlocked=size===1||(size===3&&count>=10000)||(size===5&&count>=50000);btn.disabled=false;btn.classList.toggle('locked',!unlocked);btn.classList.toggle('selected',size===brushSize);btn.title=unlocked?`${size}×${size}`:`${size===3?'10.000':'50.000'} piksel yerleştirmen gerekiyor`;});if(![1,3,5].includes(brushSize)||(brushSize===3&&count<10000)||(brushSize===5&&count<50000))brushSize=1;}
+document.querySelectorAll('[data-brush]').forEach(btn=>btn.addEventListener('click',()=>{const size=Number(btn.dataset.brush),count=Number(account?.pixelsPlaced||0);if((size===3&&count<10000)||(size===5&&count<50000)){toast(`${size===3?'3×3 için 10.000':'5×5 için 50.000'} piksel yerleştirmen gerekiyor.`);return;}brushSize=size;updateBrushOptions();toast(`${brushSize}×${brushSize} fırça seçildi`);}));
 document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => {
   document.getElementById(button.dataset.close).classList.remove('open');
   if (button.dataset.close === 'chatPanel') { chatOpen = false; document.getElementById('chatToggle').classList.remove('active'); }
@@ -617,12 +692,12 @@ function updateLeaderboard(items) {
 
 function pointerDistance(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
 canvas.addEventListener('pointerdown',event=>{
-  canvas.setPointerCapture(event.pointerId);pointerMap.set(event.pointerId,{x:event.clientX,y:event.clientY});drawCancelled=false;
+  canvas.setPointerCapture(event.pointerId);pointerMap.set(event.pointerId,{x:event.clientX,y:event.clientY});drawCancelled=false;if(templateMoveMode){templateDrag={id:event.pointerId,startX:event.clientX,startY:event.clientY,worldX:activeTemplate.x,worldY:activeTemplate.y};return;}
   if(pointerMap.size===1){panState={id:event.pointerId,startX:event.clientX,startY:event.clientY,lastX:event.clientX,lastY:event.clientY,moved:false,painting:false};pinchState=null;}
   else if(pointerMap.size===2){drawCancelled=true;const points=[...pointerMap.values()];const rect=canvas.getBoundingClientRect();const cx=(points[0].x+points[1].x)/2-rect.left,cy=(points[0].y+points[1].y)/2-rect.top;pinchState={distance:Math.max(1,pointerDistance(points[0],points[1])),zoom:camera.zoom,anchor:screenToWorld(cx,cy),moved:true};panState=null;}
 });
 canvas.addEventListener('pointermove',event=>{
-  if(!pointerMap.has(event.pointerId))return;pointerMap.set(event.pointerId,{x:event.clientX,y:event.clientY});
+  if(!pointerMap.has(event.pointerId))return;pointerMap.set(event.pointerId,{x:event.clientX,y:event.clientY});if(templateDrag&&templateDrag.id===event.pointerId){activeTemplate.x=Math.max(0,Math.floor(templateDrag.worldX+(event.clientX-templateDrag.startX)/camera.zoom));activeTemplate.y=Math.max(0,Math.floor(templateDrag.worldY+(event.clientY-templateDrag.startY)/camera.zoom));draw();return;}
   if(pointerMap.size>=2&&pinchState){drawCancelled=true;const pts=[...pointerMap.values()].slice(0,2);const rect=canvas.getBoundingClientRect();const cx=(pts[0].x+pts[1].x)/2-rect.left,cy=(pts[0].y+pts[1].y)/2-rect.top;const dist=Math.max(1,pointerDistance(pts[0],pts[1]));camera.zoom=Math.max(.004,Math.min(8,pinchState.zoom*dist/pinchState.distance));camera.x=pinchState.anchor.x-(cx-canvas.clientWidth/2)/camera.zoom;camera.y=pinchState.anchor.y-(cy-canvas.clientHeight/2)/camera.zoom;draw();requestViewport();return;}
   if(!panState||panState.id!==event.pointerId)return;const dx=event.clientX-panState.lastX,dy=event.clientY-panState.lastY;
   if(Math.abs(event.clientX-panState.startX)+Math.abs(event.clientY-panState.startY)>5)panState.moved=true;
@@ -630,8 +705,8 @@ canvas.addEventListener('pointermove',event=>{
   else if(panState.moved){camera.x-=dx/camera.zoom;camera.y-=dy/camera.zoom;camera.x=Math.max(0,Math.min(WORLD_SIZE,camera.x));camera.y=Math.max(0,Math.min(WORLD_SIZE,camera.y));draw();requestViewport();}
   panState.lastX=event.clientX;panState.lastY=event.clientY;
 });
-canvas.addEventListener('pointerup',event=>{const wasTap=pointerMap.size===1&&panState&&panState.id===event.pointerId&&!panState.moved;const rect=canvas.getBoundingClientRect();pointerMap.delete(event.pointerId);if(wasTap&&!drawCancelled)placeAt(event.clientX-rect.left,event.clientY-rect.top);if(pointerMap.size===1){const[id,pt]=[...pointerMap.entries()][0];panState={id,startX:pt.x,startY:pt.y,lastX:pt.x,lastY:pt.y,moved:true};pinchState=null;}else if(pointerMap.size===0){panState=null;pinchState=null;drawCancelled=false;}});
-canvas.addEventListener('pointercancel',event=>{pointerMap.delete(event.pointerId);drawCancelled=true;if(pointerMap.size<2)pinchState=null;if(pointerMap.size===0)panState=null;});
+canvas.addEventListener('pointerup',event=>{const wasTap=pointerMap.size===1&&panState&&panState.id===event.pointerId&&!panState.moved;const rect=canvas.getBoundingClientRect();pointerMap.delete(event.pointerId);if(templateDrag&&templateDrag.id===event.pointerId){templateDrag=null;templateMoveMode=false;featureApi('/api/templates/'+activeTemplate.id,'PUT',{x:activeTemplate.x,y:activeTemplate.y,width:activeTemplate.width,height:activeTemplate.height}).then(()=>toast('Şablon konumu kaydedildi.')).catch(e=>toast(e.message));}if(wasTap&&!drawCancelled)placeAt(event.clientX-rect.left,event.clientY-rect.top);if(pointerMap.size===1){const[id,pt]=[...pointerMap.entries()][0];panState={id,startX:pt.x,startY:pt.y,lastX:pt.x,lastY:pt.y,moved:true};pinchState=null;}else if(pointerMap.size===0){panState=null;pinchState=null;drawCancelled=false;}});
+canvas.addEventListener('pointercancel',event=>{if(templateDrag&&templateDrag.id===event.pointerId)templateDrag=null;pointerMap.delete(event.pointerId);drawCancelled=true;if(pointerMap.size<2)pinchState=null;if(pointerMap.size===0)panState=null;});
 canvas.addEventListener('wheel', event => {
   event.preventDefault();
   const rect = canvas.getBoundingClientRect();
@@ -709,6 +784,7 @@ window.addEventListener('pageshow', () => { if (savedToken) restoreSession(); })
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && savedToken) restoreSession();
 });
+document.body.dataset.theme=localStorage.getItem('pixel-theme')||'mint';
 resize();
 window.addEventListener('keydown', event => {
   if (event.target && ['INPUT', 'TEXTAREA'].includes(event.target.tagName)) return;

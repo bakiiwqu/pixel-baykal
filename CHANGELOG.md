@@ -1,7 +1,8 @@
-# PixelBaykal 7.5
+# PixelBaykal 7.7
 
-- Büyük ve sürekli açık fırça paneli kaldırıldı.
-- Sağ alta küçük fırça simgeli açma/kapatma butonu eklendi.
-- 1×1, 3×3 ve 5×5 seçenekleri butonun üstünde dikey ve kompakt gösteriliyor.
-- Boyut seçilince seçenek paneli otomatik kapanıyor.
-- Mobil ekran için kontrol boyutları küçültüldü.
+- Açılışta varsayılan tema Yılbaşı 2027 olarak ayarlandı.
+- Koyu gece mavisi, bordo, çam yeşili ve altın renk paleti eklendi.
+- Hafif kar efekti, ışıklı üst şerit ve yılbaşı karşılama rozeti eklendi.
+- Sohbet, paneller, araç çubuğu, fırça seçici ve harita kontrolleri yeni temaya uyarlandı.
+- Ayarlardan diğer temalara geçiş korunarak tema tercihi cihazda saklanır.
+- Önceki piksel, profil, klan, Owner ve anlık çizim özellikleri korundu.

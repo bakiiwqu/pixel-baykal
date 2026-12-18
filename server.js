@@ -122,6 +122,40 @@ function writeDocuments(documents) {
   return operation;
 }
 
+// Batch world writes instead of committing the entire world JSON for every single pixel.
+// Pixel changes are broadcast immediately; snapshots are persisted shortly afterward.
+let worldPersistTimer = null;
+let worldPersistInFlight = false;
+let worldPersistDirty = false;
+function scheduleWorldPersistence() {
+  worldPersistDirty = true;
+  if (worldPersistTimer || worldPersistInFlight) return;
+  worldPersistTimer = setTimeout(async () => {
+    worldPersistTimer = null;
+    if (!worldPersistDirty) return;
+    worldPersistDirty = false;
+    worldPersistInFlight = true;
+    try {
+      await writeDocuments({
+        'state.json': stateDocument(),
+        'accounts.json': accounts,
+        'energy-pools.json': energyPools
+      });
+    } catch (error) {
+      worldPersistDirty = true;
+      console.error('[world] batched save failed:', error.message);
+    } finally {
+      worldPersistInFlight = false;
+      if (worldPersistDirty) {
+        if (!worldPersistTimer) worldPersistTimer = setTimeout(() => {
+          worldPersistTimer = null;
+          scheduleWorldPersistence();
+        }, 1800);
+      }
+    }
+  }, 250);
+}
+
 function applyStoredDocuments(stored) {
   state = stored['state.json'] || state;
   pixels = state.pixels || {};
@@ -412,6 +446,11 @@ app.get('/api/profile/:username', (req, res) => {
     font: account.font || 'default', frame: canUseProfilePerks(account) ? (account.frame || 'none') : 'none', profileBackground: canUseProfilePerks(account) ? (account.profileBackground || 'mint') : 'mint', profileBackgroundImage: canUseProfilePerks(account) ? (account.profileBackgroundImage || null) : null, owner: isOwner(account), role: isOwner(account) ? 'owner' : (['admin','moderator'].includes(account.role) ? account.role : 'player'),
     avatar: account.avatar || null,
     pixelsPlaced: Number(account.pixelsPlaced || 0),
+    level: Math.floor(Number(account.pixelsPlaced || 0) / 100) + 1,
+    rank: Object.values(accounts).sort((a,b)=>Number(b.pixelsPlaced||0)-Number(a.pixelsPlaced||0)).findIndex(item=>item.id===account.id)+1,
+    templatesCount: (templates[account.id] || []).length,
+    clan: (Object.values(clans).find(item=>item.members.includes(account.id)) || {}).name || null,
+    worldTotalPixels: totalPixels,
     createdAt: account.createdAt
   } });
 });
@@ -646,18 +685,20 @@ io.on('connection', socket => {
     socket.emit('viewport:data', { pixels: result });
   });
 
-  socket.on('pixel:place', async payload => withMutation(async () => {
+  socket.on('pixel:place', payload => {
+    const requestId = String(payload?.requestId || '');
+    const reject = (reason, message, extra = {}) => socket.emit('pixel:rejected', { requestId, reason, message, ...extra });
     try {
-      if (USE_DATABASE && !dbReady) return socket.emit('pixel:rejected', { reason: 'storage', message: 'Veritabanı bağlantısı kuruluyor. Biraz sonra tekrar dene.' });
+      if (USE_DATABASE && !dbReady) return reject('storage', 'Veritabanı bağlantısı kuruluyor. Biraz sonra tekrar dene.');
       const account = socket.data.account;
-      if (!account) return socket.emit('pixel:rejected', { reason: 'auth', message: 'Piksel koymak için giriş yapmalısın.' });
+      if (!account) return reject('auth', 'Piksel koymak için giriş yapmalısın.');
       const now = Date.now();
-      if (now - socket.data.lastPaintAt < 35) return;
+      if (now - Number(socket.data.lastPaintAt || 0) < 10) return reject('rate', 'Biraz daha yavaş çiz.');
       socket.data.lastPaintAt = now;
       const x = clampInt(payload && payload.x, 0, WORLD_SIZE - 1);
       const y = clampInt(payload && payload.y, 0, WORLD_SIZE - 1);
       const color = String(payload && payload.color || '').toLowerCase();
-      if (x === null || y === null || !/^#[0-9a-f]{6}$/.test(color)) return;
+      if (x === null || y === null || !/^#[0-9a-f]{6}$/.test(color)) return reject('invalid', 'Geçersiz piksel.');
       const requested = Number(payload?.brushSize || 1);
       const allowed = isOwner(account) ? [1,3,5] : (Number(account.pixelsPlaced || 0) >= 50000 ? [1,3,5] : Number(account.pixelsPlaced || 0) >= 10000 ? [1,3] : [1]);
       const brushSize = allowed.includes(requested) ? requested : 1;
@@ -667,40 +708,51 @@ io.on('connection', socket => {
         const px=x+dx, py=y+dy;
         if (px>=0 && py>=0 && px<WORLD_SIZE && py<WORLD_SIZE && isLandWorld(px,py,WORLD_SIZE)) cells.push({x:px,y:py});
       }
-      if (!cells.length) return socket.emit('pixel:rejected', { reason:'water', message:'Burası su alanı. Yalnızca karaya piksel koyabilirsin.' });
+      if (!cells.length) return reject('water', 'Burası su alanı. Yalnızca karaya piksel koyabilirsin.');
       const groupKey = account.energyGroupHash || bindEnergyGroup(account, socket.handshake.address);
       const pool = energyPools[groupKey] || (energyPools[groupKey]={energy:ENERGY_MAX,updatedAt:now});
       const energyBefore = isOwner(account) ? ENERGY_MAX : currentEnergy(account, now);
       const cost = isOwner(account) ? 0 : cells.length * ENERGY_COST;
-      if (energyBefore < cost) return socket.emit('pixel:rejected', { reason:'energy', message:`Bu fırça için ${cost} enerji gerekiyor.`, energy:energyBefore });
-      const oldPool = { ...pool };
-      const oldPixels = new Map();
-      const oldStats = { ...stats };
-      const oldPlaced = Number(account.pixelsPlaced || 0);
+      if (energyBefore < cost) return reject('energy', `Bu fırça için ${cost} enerji gerekiyor.`, { energy:energyBefore });
+      pool.energy = isOwner(account) ? ENERGY_MAX : Math.max(0, energyBefore-cost);
+      pool.updatedAt = now;
       const statName = account.nickname || account.username;
-      const created=[];
-      pool.energy = isOwner(account) ? ENERGY_MAX : Math.max(0, energyBefore-cost); pool.updatedAt=now;
+      let addedPixels = 0;
+      const created = [];
       for (const cell of cells) {
-        const key=`${cell.x},${cell.y}`; oldPixels.set(key,pixels[key]||null);
-        const pixel={x:cell.x,y:cell.y,color,by:statName,accountId:account.id,at:now};
-        pixels[key]=pixel; updateChunkPixel(cell.x,cell.y,pixel); created.push(pixel);
-        if (!oldPixels.get(key)) totalPixels++;
+        const key = `${cell.x},${cell.y}`;
+        const previous = pixels[key] || null;
+        const pixel = { x:cell.x, y:cell.y, color, by:statName, accountId:account.id, at:now };
+        pixels[key] = pixel;
+        updateChunkPixel(cell.x, cell.y, pixel);
+        created.push(pixel);
+        if (!previous) { totalPixels++; addedPixels++; }
       }
-      stats[statName]=Number(stats[statName]||0)+cells.length;
-      account.pixelsPlaced=oldPlaced+cells.length;
-      account.energy=pool.energy; account.energyUpdatedAt=now; accounts[account.id]=account;
-      try { await writeDocuments({ 'state.json':stateDocument(), 'accounts.json':accounts, 'energy-pools.json':energyPools }); }
-      catch(error) {
-        for (const [key,old] of oldPixels) { const [px,py]=key.split(',').map(Number); if(old) pixels[key]=old; else {delete pixels[key];totalPixels=Math.max(0,totalPixels-1);} updateChunkPixel(px,py,old); }
-        stats=oldStats; account.pixelsPlaced=oldPlaced; energyPools[groupKey]=oldPool; account.energy=oldPool.energy; account.energyUpdatedAt=oldPool.updatedAt;
-        return socket.emit('pixel:rejected',{reason:'storage',message:'Pikseller kaydedilemedi. Bağlantı düzelince tekrar dene.'});
-      }
-      socket.data.account=account;
-      for (const pixel of created) emitPixel(pixel);
-      socket.emit('pixel:accepted',{energy:isOwner(account)?ENERGY_MAX:pool.energy,energyUpdatedAt:pool.updatedAt,placed:cells.length,brushSize});
+      stats[statName] = Number(stats[statName] || 0) + cells.length;
+      account.pixelsPlaced = Number(account.pixelsPlaced || 0) + cells.length;
+      account.energy = pool.energy;
+      account.energyUpdatedAt = now;
+      accounts[account.id] = account;
+      socket.data.account = account;
+
+      // Notify all clients and acknowledge immediately; database persistence is batched.
+      io.emit('pixels:placed', created.map(pixel => ({ x:pixel.x, y:pixel.y, color:pixel.color, by:pixel.by, accountId:pixel.accountId || null })));
+      socket.emit('pixel:accepted', {
+        requestId,
+        energy:isOwner(account)?ENERGY_MAX:pool.energy,
+        energyUpdatedAt:pool.updatedAt,
+        placed:cells.length,
+        brushSize,
+        pixelsPlaced:account.pixelsPlaced,
+        addedPixels
+      });
       emitStats();
-    } catch(error) { console.error('[pixel] placement failed:',error.message); socket.emit('pixel:rejected',{reason:'server',message:'Piksel yerleştirilemedi. Tekrar dene.'}); }
-  }));
+      scheduleWorldPersistence();
+    } catch(error) {
+      console.error('[pixel] placement failed:', error.message);
+      reject('server', 'Piksel yerleştirilemedi. Tekrar dene.');
+    }
+  });
 
   socket.on('pixel:report', async payload => withMutation(async () => {
     try {

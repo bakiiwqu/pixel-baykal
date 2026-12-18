@@ -67,3 +67,14 @@ body[data-theme="sunset"]{--panel:#fff0e7;--ink:#7b3f35}
 #brushPicker.brush-picker button{display:inline-flex!important;align-items:center;justify-content:center;min-width:42px;min-height:38px;visibility:visible!important;opacity:1!important}
 #brushPicker.brush-picker small{display:block!important}
 @media(max-width:600px){#brushPicker.brush-picker{right:8px!important;bottom:calc(82px + env(safe-area-inset-bottom))!important;gap:4px!important;padding:6px!important}#brushPicker.brush-picker button{padding:8px 9px!important;min-width:43px;min-height:40px;font-size:11px!important}#brushPicker.brush-picker>small{font-size:8px!important}}
+
+/* PixelBaykal 7.5: compact brush launcher and vertical picker */
+#brushControl.brush-control{position:fixed!important;right:10px!important;bottom:calc(76px + env(safe-area-inset-bottom))!important;z-index:100000!important;display:flex!important;flex-direction:column-reverse!important;align-items:center!important;gap:6px!important;pointer-events:none!important}
+#brushToggle.brush-toggle{pointer-events:auto!important;width:38px!important;height:38px!important;min-width:38px!important;padding:0!important;display:grid!important;place-items:center!important;border:1px solid rgba(255,255,255,.95)!important;border-radius:12px!important;background:rgba(250,255,252,.97)!important;color:#286c70!important;box-shadow:0 4px 15px rgba(22,72,76,.2)!important;font-size:21px!important;font-weight:900!important;line-height:1!important}
+#brushToggle.brush-toggle.active{background:var(--accent)!important;color:#fff!important}
+#brushPicker.brush-picker{position:static!important;display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:4px!important;width:48px!important;padding:4px!important;border:1px solid rgba(255,255,255,.95)!important;border-radius:11px!important;background:rgba(250,255,252,.97)!important;box-shadow:0 4px 15px rgba(22,72,76,.2)!important;pointer-events:auto!important}
+#brushPicker.brush-picker[hidden]{display:none!important}
+#brushPicker.brush-picker button{display:flex!important;align-items:center!important;justify-content:center!important;width:100%!important;min-width:0!important;min-height:29px!important;padding:4px 2px!important;border-radius:7px!important;background:#edf5f1!important;color:#426c70!important;font-size:10px!important;font-weight:900!important;white-space:nowrap!important}
+#brushPicker.brush-picker button.selected{background:var(--accent)!important;color:#fff!important}
+#brushPicker.brush-picker button.locked,#brushPicker.brush-picker button:disabled{opacity:.4!important}
+@media(max-width:600px){#brushControl.brush-control{right:8px!important;bottom:calc(72px + env(safe-area-inset-bottom))!important}#brushToggle.brush-toggle{width:36px!important;height:36px!important;min-width:36px!important}#brushPicker.brush-picker{width:44px!important}#brushPicker.brush-picker button{min-height:28px!important;font-size:9px!important}}

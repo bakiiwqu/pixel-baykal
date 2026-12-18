@@ -118,17 +118,20 @@ function draw() {
   const height = canvas.clientHeight;
   if (!width || !height || !camera.zoom) return;
 
-  // Draw the coastline into a screen-sized raster first. The raster is already
-  // camera-transformed, so it must be blitted in screen coordinates, not again
-  // inside the world transform (the old code applied the camera twice).
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  // Always draw in CSS-pixel coordinates while respecting the device pixel ratio.
+  // Previously draw() reset the transform to 1x after resize(), leaving the
+  // right/bottom part of high-DPI mobile canvases black.
+  const dpr = canvas.width / width || 1;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#9ce7e2';
   ctx.fillRect(0, 0, width, height);
 
   const bounds = visibleBounds();
-  const rasterScale = 1 / Math.max(1, camera.zoom);
-  const rw = Math.max(1, Math.ceil(width * rasterScale));
-  const rh = Math.max(1, Math.ceil(height * rasterScale));
+  // The coastline itself is rasterized on a coarse screen grid. Every landmass
+  // is therefore made from visible white square cells, not a smooth polygon.
+  const landCell = camera.zoom < 0.00008 ? 3 : (camera.zoom < 0.001 ? 2 : 1);
+  const rw = Math.max(1, Math.ceil(width / landCell));
+  const rh = Math.max(1, Math.ceil(height / landCell));
   if (!window._landRaster || window._landRaster.width !== rw || window._landRaster.height !== rh) {
     window._landRaster = document.createElement('canvas');
     window._landRaster.width = rw;
@@ -139,9 +142,9 @@ function draw() {
   landCtx.fillStyle = '#9ce7e2';
   landCtx.fillRect(0, 0, rw, rh);
   landCtx.save();
-  landCtx.translate((width / 2 - camera.x * camera.zoom) * rasterScale,
-                    (height / 2 - camera.y * camera.zoom) * rasterScale);
-  landCtx.scale(camera.zoom * rasterScale, camera.zoom * rasterScale);
+  landCtx.translate((width / 2 - camera.x * camera.zoom) / landCell,
+                    (height / 2 - camera.y * camera.zoom) / landCell);
+  landCtx.scale(camera.zoom / landCell, camera.zoom / landCell);
   landCtx.fillStyle = '#f7f8f3';
   for (const item of landPaths) {
     if (item.maxX < bounds.minX || item.minX > bounds.maxX || item.maxY < bounds.minY || item.minY > bounds.maxY) continue;
@@ -266,6 +269,9 @@ function setAccount(nextAccount) {
   profileCard.className='modal-card profile-card font-'+(account?.font||'default');
   const avatarFrame=document.querySelector('.profile-avatar-wrap'); avatarFrame.className='profile-avatar-wrap'+(account?.owner&&account?.frame&&account.frame!=='none'?' frame-'+account.frame:'');
   const bannerStyle=document.getElementById('profileBannerPreview'); bannerStyle.className='profile-banner bg-'+(account?.owner?(account?.profileBackground||'mint'):'mint');
+  profileCard.classList.toggle('owner-custom-bg', Boolean(account?.owner && account?.profileBackgroundImage));
+  profileCard.style.backgroundImage = account?.owner && account?.profileBackgroundImage
+    ? `linear-gradient(rgba(250,254,251,.78),rgba(250,254,251,.9)),url(\"${account.profileBackgroundImage}\")` : '';
   document.getElementById('ownerBadge').hidden=!account?.owner;
   document.getElementById('ownerGallery').hidden=!account?.owner;
   if(document.getElementById('fontInput')) document.getElementById('fontInput').value=account?.font||'default';
@@ -466,6 +472,23 @@ document.getElementById('bannerInput').addEventListener('change', async event =>
     setAccount(data.account); toast('Profil bannerı güncellendi!');
   } catch(error){ toast(error.message); } finally { event.target.value=''; }
 });
+document.getElementById('ownerBackgroundInput').addEventListener('change', async event => {
+  const file = event.target.files?.[0]; if (!file) return;
+  if (!account?.owner) { toast('Bu özellik yalnızca Owner hesabına açık.'); event.target.value=''; return; }
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) { toast('PNG, JPG veya WEBP seç.'); event.target.value=''; return; }
+  try {
+    const image = new Image(); const url = URL.createObjectURL(file);
+    await new Promise((resolve,reject)=>{ image.onload=resolve; image.onerror=reject; image.src=url; });
+    const scale = Math.min(1, 1200 / image.naturalWidth, 900 / image.naturalHeight);
+    const preview = document.createElement('canvas'); preview.width=Math.max(1,Math.round(image.naturalWidth*scale)); preview.height=Math.max(1,Math.round(image.naturalHeight*scale));
+    preview.getContext('2d').drawImage(image,0,0,preview.width,preview.height); URL.revokeObjectURL(url);
+    const profileBackgroundImage = preview.toDataURL('image/webp',0.58);
+    const data = await apiJson('/api/profile',{method:'PUT',headers:{'Content-Type':'application/json',Authorization:`Bearer ${savedToken}`},body:JSON.stringify({nickname:account.nickname||username,bio:account.bio||'',banner:account.banner||'',font:account.font||'default',frame:account.frame||'none',profileBackground:account.profileBackground||'mint',profileBackgroundImage})});
+    setAccount(data.account); toast('Galerinden profil arka planı eklendi!');
+  } catch(error) { toast(error.message || 'Arka plan yüklenemedi.'); }
+  finally { event.target.value=''; }
+});
+
 document.getElementById('profileEditor').addEventListener('submit', async event => {
   event.preventDefault(); if (!isLoggedIn) return;
   const nickname=document.getElementById('nicknameInput').value.trim();

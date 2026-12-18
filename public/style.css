@@ -23,3 +23,8 @@
 @media(max-width:600px){.map-status{top:54px}}
 
 .chat-name-font-pixel{font-family:monospace;letter-spacing:.04em}.chat-name-font-serif{font-family:Georgia,serif}.chat-name-font-mono{font-family:ui-monospace,monospace}.chat-name-font-rounded{font-family:ui-rounded,system-ui,sans-serif}.chat-name-font-elegant{font-family:Georgia,serif;font-style:italic}
+
+/* PixelBaykal 6.3: pixel-grid world and Owner's personal image gallery */
+.profile-card.owner-custom-bg{background-size:cover;background-position:center;background-repeat:no-repeat}
+.owner-upload-label{display:block!important;text-align:center;padding:12px!important;margin:8px 0!important;border:1px dashed #c9ad67;border-radius:10px;background:#fffdf5;color:#85621f!important;font-size:11px!important;font-weight:900!important;cursor:pointer}
+.owner-gallery-help{display:block;color:#9a8c6b;font-size:9px;line-height:1.45;margin:0 0 9px}

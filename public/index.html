@@ -7,7 +7,7 @@
   <meta name="description" content="PixelBaykal: Gerçek dünya haritasını herkesle birlikte piksellerle boya.">
   <title>PixelBaykal | Dünya senin tuvalin</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231f747b'/%3E%3Cpath d='M15 15h15v15H15zm19 0h15v15H34zM15 34h15v15H15zm19 0h15v15H34z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/style.css?v=6.2.0">
+  <link rel="stylesheet" href="/style.css?v=6.3.0">
 </head>
 <body>
   <header class="topbar">
@@ -81,7 +81,7 @@
         <label>Takma ad<input id="nicknameInput" maxlength="20" minlength="2" placeholder="Görünen adın"></label>
         <label>Açıklama<textarea id="bioInput" maxlength="160" rows="3" placeholder="Kendinden biraz bahset..."></textarea></label>
         <label>İsim yazı tipi<select id="fontInput"><option value="default">Standart</option><option value="pixel">Pixel</option><option value="serif">Serif</option><option value="mono">Mono</option><option value="rounded">Yuvarlak</option><option value="elegant">Zarif</option></select></label>
-        <div id="ownerGallery" class="owner-gallery" hidden><strong>Owner galerisi</strong><label>Profil arka planı<select id="profileBackgroundInput"><option value="mint">Mint</option><option value="sunset">Gün batımı</option><option value="aurora">Kutup ışıkları</option><option value="galaxy">Galaksi</option><option value="ocean">Okyanus</option><option value="ember">Kor</option><option value="lavender">Lavanta</option><option value="gold">Altın</option></select></label><label>Profil çerçevesi<select id="frameInput"><option value="none">Çerçevesiz</option><option value="gold">Altın</option><option value="rainbow">Gökkuşağı</option><option value="diamond">Elmas</option><option value="fire">Alev</option><option value="ocean">Okyanus</option><option value="royal">Kraliyet</option><option value="neon">Neon</option></select></label></div>
+        <div id="ownerGallery" class="owner-gallery" hidden><strong>✦ Owner galerisi</strong><label class="owner-upload-label" for="ownerBackgroundInput">＋ Galeriden fotoğraf seç<input id="ownerBackgroundInput" type="file" accept="image/png,image/jpeg,image/webp" hidden></label><small class="owner-gallery-help">Seçtiğin görsel yalnızca Owner profilinin arka planında görünür. PNG, JPG veya WEBP.</small><label>Hazır profil teması<select id="profileBackgroundInput"><option value="mint">Mint</option><option value="sunset">Gün batımı</option><option value="aurora">Kutup ışıkları</option><option value="galaxy">Galaksi</option><option value="ocean">Okyanus</option><option value="ember">Kor</option><option value="lavender">Lavanta</option><option value="gold">Altın</option></select></label><label>Profil çerçevesi<select id="frameInput"><option value="none">Çerçevesiz</option><option value="gold">Altın</option><option value="rainbow">Gökkuşağı</option><option value="diamond">Elmas</option><option value="fire">Alev</option><option value="ocean">Okyanus</option><option value="royal">Kraliyet</option><option value="neon">Neon</option></select></label></div>
         <small>2-20 karakter takma ad · 160 karakter açıklama</small>
         <button class="primary-button" type="submit">Profili kaydet</button>
       </form>
@@ -105,7 +105,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/socket.io/socket.io.js"></script>
-  <script src="/land-data.js?v=6.2.0"></script>
-  <script src="/app.js?v=6.2.0"></script>
+  <script src="/land-data.js?v=6.3.0"></script>
+  <script src="/app.js?v=6.3.0"></script>
 </body>
 </html>

@@ -127,12 +127,17 @@ function draw() {
   ctx.fillRect(0, 0, width, height);
 
   const bounds = visibleBounds();
-  // The base map is a true grid of individual square land pixels.
-  // At world view each cell is deliberately large and separated by a tiny sea gap;
-  // as the player zooms in, cells become finer and finally align with canvas pixels.
-  const landCell = camera.zoom < 0.012 ? 7 : (camera.zoom < 0.035 ? 5 : (camera.zoom < 0.09 ? 3 : 1));
-  const rw = Math.max(1, Math.ceil(width / landCell));
-  const rh = Math.max(1, Math.ceil(height / landCell));
+  // Render the geographic land mask on a WORLD-ANCHORED pixel grid.
+  // Grid cells only change by powers of two as the camera zooms out; they
+  // never become a smooth vector silhouette when zooming in.
+  const cellWorld = camera.zoom >= 1 ? 1 : Math.pow(2, Math.max(0, Math.ceil(Math.log2(1 / camera.zoom))));
+  const cellScreen = cellWorld * camera.zoom;
+  const leftWorld = camera.x - width / (2 * camera.zoom);
+  const topWorld = camera.y - height / (2 * camera.zoom);
+  const gridX0 = Math.floor(leftWorld / cellWorld);
+  const gridY0 = Math.floor(topWorld / cellWorld);
+  const rw = Math.ceil(width / cellScreen) + 2;
+  const rh = Math.ceil(height / cellScreen) + 2;
   if (!window._landRaster || window._landRaster.width !== rw || window._landRaster.height !== rh) {
     window._landRaster = document.createElement('canvas');
     window._landRaster.width = rw;
@@ -142,9 +147,8 @@ function draw() {
   landCtx.setTransform(1, 0, 0, 1, 0, 0);
   landCtx.clearRect(0, 0, rw, rh);
   landCtx.save();
-  landCtx.translate((width / 2 - camera.x * camera.zoom) / landCell,
-                    (height / 2 - camera.y * camera.zoom) / landCell);
-  landCtx.scale(camera.zoom / landCell, camera.zoom / landCell);
+  landCtx.translate(-gridX0, -gridY0);
+  landCtx.scale(1 / cellWorld, 1 / cellWorld);
   landCtx.fillStyle = '#f7f8f3';
   for (const item of landPaths) {
     if (item.maxX < bounds.minX || item.minX > bounds.maxX || item.maxY < bounds.minY || item.minY > bounds.maxY) continue;
@@ -158,16 +162,19 @@ function draw() {
   }
   landCtx.restore();
 
-  // Draw each occupied grid cell separately. The narrow gap makes the pixel grid
-  // visible even on a phone instead of allowing continents to read as flat shapes.
+  // Every visible cell is aligned to the same global world grid. Nearest-cell
+  // rendering keeps coastlines blocky at every zoom level instead of smoothing.
   const landImage = landCtx.getImageData(0, 0, rw, rh);
-  const cellGap = landCell >= 5 ? 0.8 : (landCell >= 3 ? 0.45 : 0);
+  const screenLeft = (gridX0 * cellWorld - camera.x) * camera.zoom + width / 2;
+  const screenTop = (gridY0 * cellWorld - camera.y) * camera.zoom + height / 2;
+  const gap = cellScreen >= 4 ? Math.min(1.2, cellScreen * 0.12) : 0;
   ctx.fillStyle = '#f7f8f3';
   for (let gy = 0; gy < rh; gy++) {
     for (let gx = 0; gx < rw; gx++) {
       if (landImage.data[(gy * rw + gx) * 4 + 3] > 96) {
-        ctx.fillRect(gx * landCell + cellGap / 2, gy * landCell + cellGap / 2,
-                     Math.max(1, landCell - cellGap), Math.max(1, landCell - cellGap));
+        ctx.fillRect(screenLeft + gx * cellScreen + gap / 2,
+                     screenTop + gy * cellScreen + gap / 2,
+                     Math.max(0.5, cellScreen - gap), Math.max(0.5, cellScreen - gap));
       }
     }
   }

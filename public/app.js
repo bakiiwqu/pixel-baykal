@@ -273,7 +273,7 @@ function placeAt(screenX, screenY) {
 }
 
 function updateEnergyUI() {
-  const current = Math.max(0, Math.min(500, energy + Math.max(0, Date.now() - energyUpdatedAt) / 1000));
+  const current = account?.owner ? 500 : Math.max(0, Math.min(500, energy + Math.max(0, Date.now() - energyUpdatedAt) / 1000));
   const value = document.getElementById('energyValue');
   const fill = document.getElementById('energyFill');
   if (value) value.textContent = `${current.toFixed(1).replace('.0','')} / 500`;
@@ -365,6 +365,41 @@ function setAccount(nextAccount) {
   } else {
     actions.append(makeActionButton('Giriş yap / Hesap oluştur', '', () => { closeModal('profileModal'); openAuth(); }));
   }
+}
+
+async function openPublicProfile(playerName) {
+  const requested = String(playerName || '').trim();
+  if (!requested) return;
+  const modal = document.getElementById('publicProfileModal');
+  document.getElementById('publicProfileName').textContent = 'Yükleniyor…';
+  document.getElementById('publicProfileUsername').textContent = '';
+  document.getElementById('publicProfileBio').textContent = '';
+  document.getElementById('publicProfileStats').replaceChildren();
+  document.getElementById('publicProfileRole').hidden = true;
+  modal.classList.remove('hidden');
+  try {
+    const response = await fetch('/api/profile/' + encodeURIComponent(requested));
+    const data = await response.json();
+    if (!response.ok || !data.profile) throw new Error(data.error || 'Profil bulunamadı.');
+    const profile = data.profile;
+    document.getElementById('publicProfileName').textContent = profile.nickname || profile.username;
+    document.getElementById('publicProfileUsername').textContent = '@' + profile.username;
+    document.getElementById('publicProfileBio').textContent = profile.bio || 'Bu oyuncu henüz bir açıklama eklemedi.';
+    const banner = document.getElementById('publicProfileBanner');
+    banner.style.backgroundImage = profile.banner ? `url("${profile.banner}")` : '';
+    const avatar = document.getElementById('publicProfileAvatar');
+    avatar.replaceChildren();
+    if (profile.avatar) { const img = document.createElement('img'); img.src = profile.avatar; img.alt = ''; avatar.append(img); }
+    else avatar.textContent = (profile.nickname || profile.username || '?').charAt(0).toUpperCase();
+    const role = document.getElementById('publicProfileRole');
+    const roleLabels = { owner: '✦ OWNER', admin: '✦ ADMIN', moderator: '✦ MOD' };
+    if (roleLabels[profile.role]) { role.textContent = roleLabels[profile.role]; role.hidden = false; }
+    const stats = document.getElementById('publicProfileStats');
+    for (const [value, label] of [[Number(profile.pixelsPlaced || 0).toLocaleString('tr-TR'), 'PİKSEL'], [new Date(profile.createdAt || Date.now()).toLocaleDateString('tr-TR'), 'KATILDI']]) {
+      const item = document.createElement('div'); const strong = document.createElement('strong'); strong.textContent = value; const small = document.createElement('small'); small.textContent = label; item.append(strong, small); stats.append(item);
+    }
+    document.getElementById('publicProfileJoined').textContent = 'PixelBaykal oyuncu profili';
+  } catch (error) { closeModal('publicProfileModal'); toast(error.message || 'Profil açılamadı.'); }
 }
 
 function openAuth() {
@@ -628,8 +663,8 @@ document.getElementById('pencilToggle').addEventListener('contextmenu',e=>{e.pre
 document.getElementById('pencilToggle').addEventListener('touchstart',()=>{window.__pencilHold=setTimeout(showPaintModeMenu,550);},{passive:true});
 ['touchend','touchcancel'].forEach(ev=>document.getElementById('pencilToggle').addEventListener(ev,()=>clearTimeout(window.__pencilHold)));
 document.querySelectorAll('[data-paint-mode]').forEach(btn=>btn.addEventListener('click',()=>{if(btn.dataset.paintMode==='template'&&!activeTemplate){toast('Önce profil menüsünden bir şablon seç.');return;}templateMode=btn.dataset.paintMode==='template';document.getElementById('paintModeMenu').hidden=true;toast(templateMode?'Şablon modu seçildi':'Normal kalem seçildi');draw();}));
-function updateBrushOptions(){const count=Number(account?.pixelsPlaced||0);document.querySelectorAll('[data-brush]').forEach(btn=>{const size=Number(btn.dataset.brush);const unlocked=size===1||(size===3&&count>=10000)||(size===5&&count>=50000);btn.disabled=false;btn.classList.toggle('locked',!unlocked);btn.classList.toggle('selected',size===brushSize);btn.title=unlocked?`${size}×${size}`:`${size===3?'10.000':'50.000'} piksel yerleştirmen gerekiyor`;});if(![1,3,5].includes(brushSize)||(brushSize===3&&count<10000)||(brushSize===5&&count<50000))brushSize=1;}
-document.querySelectorAll('[data-brush]').forEach(btn=>btn.addEventListener('click',()=>{const size=Number(btn.dataset.brush),count=Number(account?.pixelsPlaced||0);if((size===3&&count<10000)||(size===5&&count<50000)){toast(`${size===3?'3×3 için 10.000':'5×5 için 50.000'} piksel yerleştirmen gerekiyor.`);return;}brushSize=size;updateBrushOptions();toast(`${brushSize}×${brushSize} fırça seçildi`);}));
+function updateBrushOptions(){const count=Number(account?.pixelsPlaced||0);document.querySelectorAll('[data-brush]').forEach(btn=>{const size=Number(btn.dataset.brush);const unlocked=Boolean(account?.owner)||size===1||(size===3&&count>=10000)||(size===5&&count>=50000);btn.disabled=false;btn.classList.toggle('locked',!unlocked);btn.classList.toggle('selected',size===brushSize);btn.title=unlocked?`${size}×${size}`:`${size===3?'10.000':'50.000'} piksel yerleştirmen gerekiyor`;});if(!account?.owner&&(![1,3,5].includes(brushSize)||(brushSize===3&&count<10000)||(brushSize===5&&count<50000)))brushSize=1;}
+document.querySelectorAll('[data-brush]').forEach(btn=>btn.addEventListener('click',()=>{const size=Number(btn.dataset.brush),count=Number(account?.pixelsPlaced||0);if(!account?.owner&&((size===3&&count<10000)||(size===5&&count<50000))){toast(`${size===3?'3×3 için 10.000':'5×5 için 50.000'} piksel yerleştirmen gerekiyor.`);return;}brushSize=size;updateBrushOptions();toast(`${brushSize}×${brushSize} fırça seçildi`);}));
 document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => {
   document.getElementById(button.dataset.close).classList.remove('open');
   if (button.dataset.close === 'chatPanel') { chatOpen = false; document.getElementById('chatToggle').classList.remove('active'); }
@@ -658,7 +693,7 @@ document.getElementById('dockColor').style.background = selectedColor;
 function addChatMessage(message) {
   const root=document.getElementById('chatMessages'); const line=document.createElement('div'); line.className='chat-line';
   let avatar;if(message.avatar){avatar=document.createElement('img');avatar.src=message.avatar;avatar.alt='';avatar.className='chat-avatar';}else{avatar=document.createElement('span');avatar.className='chat-avatar';avatar.textContent=(message.name||'?').charAt(0).toUpperCase();}
-  const body=document.createElement('div');body.className='chat-body';const meta=document.createElement('div');meta.className='chat-meta';const name=document.createElement('strong');name.textContent=message.name||'Oyuncu';name.className='chat-name-font-'+(message.font||'default');if(message.owner){const tag=document.createElement('span');tag.className='chat-owner-tag';tag.textContent='OWNER';meta.append(name,tag);}else meta.append(name);
+  const body=document.createElement('div');body.className='chat-body';const meta=document.createElement('div');meta.className='chat-meta';const name=document.createElement('strong');name.textContent=message.name||'Oyuncu';name.className='chat-name-font-'+(message.font||'default')+' chat-profile-link';name.title='Profili görüntüle';name.addEventListener('click',()=>openPublicProfile(message.username||message.name));if(message.owner){const tag=document.createElement('span');tag.className='chat-owner-tag';tag.textContent='OWNER';meta.append(name,tag);}else meta.append(name);
   const time=document.createElement('time');time.textContent=new Date(message.time||Date.now()).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'});meta.append(time);
   if(message.replyTo){const quote=document.createElement('div');quote.className='chat-quote';quote.textContent=`↳ ${message.replyTo.name}: ${message.replyTo.message}`;body.append(quote);}
   const textNode=document.createElement('p');textNode.textContent=message.message||'';body.append(meta,textNode);
@@ -688,7 +723,7 @@ function updateLeaderboard(items) {
     const row = document.createElement('div'); row.className = 'leader-row';
     const rank = document.createElement('span'); rank.className = 'leader-rank'; rank.textContent = String(index + 1).padStart(2, '0');
     const avatar = document.createElement('span'); avatar.className = 'leader-avatar'; avatar.textContent = (item.name || '?').charAt(0).toUpperCase();
-    const name = document.createElement('span'); name.className = 'leader-name'; name.textContent = item.name;
+    const name = document.createElement('span'); name.className = 'leader-name chat-profile-link'; name.textContent = item.name; name.title = 'Profili görüntüle'; name.addEventListener('click', () => openPublicProfile(item.name));
     const score = document.createElement('strong'); score.className = 'leader-score'; score.textContent = Number(item.count || 0).toLocaleString('tr-TR');
     row.append(rank, avatar, name, score); root.append(row);
   });

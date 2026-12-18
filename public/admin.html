@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#9ce7e2">
   <title>PixelBaykal | Moderasyon</title>
-  <link rel="stylesheet" href="/style.css?v=5.0.0">
+  <link rel="stylesheet" href="/style.css?v=6.1.0">
   <style>
     body{min-height:100%;height:auto;overflow:auto;background:#e8f5f1;padding:26px 14px}
     .admin{width:min(850px,100%);margin:32px auto;background:#fbfefb;border:1px solid #fff;border-radius:20px;padding:clamp(18px,4vw,30px);box-shadow:var(--shadow)}
@@ -20,7 +20,7 @@
 <body>
   <main class="admin">
     <h1>PixelBaykal · Moderasyon</h1>
-    <p>Oyuncuların bildirdiği pikselleri buradan inceleyebilirsin.</p>
+    <p>Oyuncu bildirimlerini ve sohbet raporlarını buradan inceleyebilir, sohbet ihlallerinde susturma veya geçici ban uygulayabilirsin.</p>
     <div id="status" role="status">Bildirimler yükleniyor…</div>
     <div id="reports"></div>
     <a class="back" href="/">← Dünya haritasına dön</a>
@@ -50,13 +50,14 @@ async function load() {
     data.reports.forEach(report => {
       const item = document.createElement('section'); item.className = 'report';
       const info = document.createElement('div'); info.className = 'report-info';
-      info.textContent = `(${report.x}, ${report.y}) · Piksel sahibi: ${report.pixelBy} · Bildiren: ${report.reporter}`;
+      info.textContent = report.type === 'chat' ? `Sohbet mesajı · Kullanıcı: ${report.reportedUser} · Bildiren: ${report.reporter} · Sebep: ${report.reason}` : `(${report.x}, ${report.y}) · Piksel sahibi: ${report.pixelBy} · Bildiren: ${report.reporter}`;
       const actions = document.createElement('div'); actions.className = 'report-actions';
-      for (const [label, action, danger] of [['İncelendi', 'resolve', false], ['Pikseli kaldır', 'remove-pixel', true]]) {
+      const choices = report.type === 'chat' ? [['İncelendi','resolve',false],['1 saat sustur','mute',true],['24 saat banla','ban',true]] : [['İncelendi','resolve',false],['Pikseli kaldır','remove-pixel',true]];
+      for (const [label, action, danger] of choices) {
         const button = document.createElement('button'); button.textContent = label; if (danger) button.className = 'danger';
         button.addEventListener('click', async () => {
           button.disabled = true;
-          try { await request(`/api/admin/reports/${encodeURIComponent(report.id)}/${action}`, { method: 'POST' }); await load(); }
+          try { if(action==='mute'||action==='ban'){await request('/api/admin/chat-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({accountId:report.reportedAccountId,action})});await request(`/api/admin/reports/${encodeURIComponent(report.id)}/resolve`,{method:'POST'});}else await request(`/api/admin/reports/${encodeURIComponent(report.id)}/${action}`, { method: 'POST' }); await load(); }
           catch (error) { statusNode.textContent = error.message; button.disabled = false; }
         });
         actions.append(button);

@@ -512,3 +512,13 @@ body[data-theme="newyear"] .chat-form button::after{content:"🎄";position:abso
 
 /* 7.12 mobile rendering efficiency */
 #world{touch-action:none;contain:strict}
+
+
+/* 7.14: Disable the animated snowfall overlays while keeping holiday decorations. */
+body[data-theme="newyear"]::before,
+body[data-theme="newyear"]::after{
+  content:none!important;
+  display:none!important;
+  background:none!important;
+  animation:none!important;
+}

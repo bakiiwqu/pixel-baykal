@@ -273,7 +273,7 @@ function placeAt(screenX, screenY) {
 }
 
 function updateEnergyUI() {
-  const current = Math.max(0, Math.min(500, energy + Math.max(0, Date.now() - energyUpdatedAt) / 2000));
+  const current = Math.max(0, Math.min(500, energy + Math.max(0, Date.now() - energyUpdatedAt) / 1000));
   const value = document.getElementById('energyValue');
   const fill = document.getElementById('energyFill');
   if (value) value.textContent = `${current.toFixed(1).replace('.0','')} / 500`;

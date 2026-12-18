@@ -72,6 +72,11 @@ function makeWorldPath(polygon) {
 }
 const landPaths = LAND.map(makeWorldPath);
 const lakePaths = LAKES.map(makeWorldPath);
+// Cached 256x256 land tiles. Reuse them while panning instead of rasterizing
+// every coastline and scanning every cell on every animation frame.
+const landTileCache = new Map();
+const LAND_TILE_CELLS = 256;
+const LAND_TILE_CACHE_LIMIT = 40;
 
 function resize() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -127,55 +132,63 @@ function draw() {
   ctx.fillRect(0, 0, width, height);
 
   const bounds = visibleBounds();
-  // Render the geographic land mask on a WORLD-ANCHORED pixel grid.
-  // Grid cells only change by powers of two as the camera zooms out; they
-  // never become a smooth vector silhouette when zooming in.
+  // Stable world-anchored pixel grid. Each 256x256 tile is rasterized once
+  // per zoom level and then reused from cache while the user pans around.
   const cellWorld = camera.zoom >= 1 ? 1 : Math.pow(2, Math.max(0, Math.ceil(Math.log2(1 / camera.zoom))));
   const cellScreen = cellWorld * camera.zoom;
   const leftWorld = camera.x - width / (2 * camera.zoom);
   const topWorld = camera.y - height / (2 * camera.zoom);
-  const gridX0 = Math.floor(leftWorld / cellWorld);
-  const gridY0 = Math.floor(topWorld / cellWorld);
-  const rw = Math.ceil(width / cellScreen) + 2;
-  const rh = Math.ceil(height / cellScreen) + 2;
-  if (!window._landRaster || window._landRaster.width !== rw || window._landRaster.height !== rh) {
-    window._landRaster = document.createElement('canvas');
-    window._landRaster.width = rw;
-    window._landRaster.height = rh;
-  }
-  const landCtx = window._landRaster.getContext('2d', { willReadFrequently: true });
-  landCtx.setTransform(1, 0, 0, 1, 0, 0);
-  landCtx.clearRect(0, 0, rw, rh);
-  landCtx.save();
-  landCtx.translate(-gridX0, -gridY0);
-  landCtx.scale(1 / cellWorld, 1 / cellWorld);
-  landCtx.fillStyle = '#f7f8f3';
-  for (const item of landPaths) {
-    if (item.maxX < bounds.minX || item.minX > bounds.maxX || item.maxY < bounds.minY || item.minY > bounds.maxY) continue;
-    landCtx.fill(item.path);
-  }
-  // Inland lakes remain sea, not land pixels.
-  landCtx.globalCompositeOperation = 'destination-out';
-  for (const item of lakePaths) {
-    if (item.maxX < bounds.minX || item.minX > bounds.maxX || item.maxY < bounds.minY || item.minY > bounds.maxY) continue;
-    landCtx.fill(item.path);
-  }
-  landCtx.restore();
-
-  // Every visible cell is aligned to the same global world grid. Nearest-cell
-  // rendering keeps coastlines blocky at every zoom level instead of smoothing.
-  const landImage = landCtx.getImageData(0, 0, rw, rh);
-  const screenLeft = (gridX0 * cellWorld - camera.x) * camera.zoom + width / 2;
-  const screenTop = (gridY0 * cellWorld - camera.y) * camera.zoom + height / 2;
-  const gap = cellScreen >= 4 ? Math.min(1.2, cellScreen * 0.12) : 0;
+  const rightWorld = camera.x + width / (2 * camera.zoom);
+  const bottomWorld = camera.y + height / (2 * camera.zoom);
+  const tileWorldSize = LAND_TILE_CELLS * cellWorld;
+  const minTileX = Math.max(0, Math.floor(leftWorld / tileWorldSize));
+  const minTileY = Math.max(0, Math.floor(topWorld / tileWorldSize));
+  const maxTileX = Math.min(Math.ceil(WORLD_SIZE / tileWorldSize) - 1, Math.floor(rightWorld / tileWorldSize));
+  const maxTileY = Math.min(Math.ceil(WORLD_SIZE / tileWorldSize) - 1, Math.floor(bottomWorld / tileWorldSize));
   ctx.fillStyle = '#f7f8f3';
-  for (let gy = 0; gy < rh; gy++) {
-    for (let gx = 0; gx < rw; gx++) {
-      if (landImage.data[(gy * rw + gx) * 4 + 3] > 96) {
-        ctx.fillRect(screenLeft + gx * cellScreen + gap / 2,
-                     screenTop + gy * cellScreen + gap / 2,
-                     Math.max(0.5, cellScreen - gap), Math.max(0.5, cellScreen - gap));
+  ctx.imageSmoothingEnabled = false;
+
+  for (let ty = minTileY; ty <= maxTileY; ty++) {
+    for (let tx = minTileX; tx <= maxTileX; tx++) {
+      const key = `${cellWorld}:${tx}:${ty}`;
+      let tile = landTileCache.get(key);
+      if (!tile) {
+        const tileCanvas = document.createElement('canvas');
+        tileCanvas.width = LAND_TILE_CELLS;
+        tileCanvas.height = LAND_TILE_CELLS;
+        const tileCtx = tileCanvas.getContext('2d');
+        const tileMinX = tx * tileWorldSize;
+        const tileMinY = ty * tileWorldSize;
+        const tileMaxX = tileMinX + tileWorldSize;
+        const tileMaxY = tileMinY + tileWorldSize;
+        tileCtx.setTransform(1 / cellWorld, 0, 0, 1 / cellWorld, -tileMinX / cellWorld, -tileMinY / cellWorld);
+        tileCtx.fillStyle = '#f7f8f3';
+        for (const item of landPaths) {
+          if (item.maxX < tileMinX || item.minX > tileMaxX || item.maxY < tileMinY || item.minY > tileMaxY) continue;
+          tileCtx.fill(item.path);
+        }
+        tileCtx.globalCompositeOperation = 'destination-out';
+        for (const item of lakePaths) {
+          if (item.maxX < tileMinX || item.minX > tileMaxX || item.maxY < tileMinY || item.minY > tileMaxY) continue;
+          tileCtx.fill(item.path);
+        }
+        tile = tileCanvas;
+        landTileCache.set(key, tile);
+        if (landTileCache.size > LAND_TILE_CACHE_LIMIT) {
+          const oldestKey = landTileCache.keys().next().value;
+          const oldest = landTileCache.get(oldestKey);
+          if (oldest) { oldest.width = 1; oldest.height = 1; }
+          landTileCache.delete(oldestKey);
+        }
+      } else {
+        // Refresh insertion order for a small LRU cache.
+        landTileCache.delete(key);
+        landTileCache.set(key, tile);
       }
+      const tileScreenX = (tx * tileWorldSize - camera.x) * camera.zoom + width / 2;
+      const tileScreenY = (ty * tileWorldSize - camera.y) * camera.zoom + height / 2;
+      const tileScreenSize = LAND_TILE_CELLS * cellScreen;
+      ctx.drawImage(tile, tileScreenX, tileScreenY, tileScreenSize, tileScreenSize);
     }
   }
 

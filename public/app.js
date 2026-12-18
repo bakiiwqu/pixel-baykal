@@ -273,7 +273,7 @@ function placeAt(screenX, screenY) {
 }
 
 function updateEnergyUI() {
-  const current = Math.max(0, Math.min(500, energy + Math.max(0, Date.now() - energyUpdatedAt) / 5000));
+  const current = Math.max(0, Math.min(500, energy + Math.max(0, Date.now() - energyUpdatedAt) / 2000));
   const value = document.getElementById('energyValue');
   const fill = document.getElementById('energyFill');
   if (value) value.textContent = `${current.toFixed(1).replace('.0','')} / 500`;
@@ -750,7 +750,7 @@ socket.on('viewport:data', data => { (data.pixels || []).forEach(addPixel); draw
 socket.on('pixel:placed', pixel => { addPixel(pixel); draw(); });
 socket.on('pixel:removed', point => { pixels.delete(`${point.x},${point.y}`); draw(); });
 socket.on('pixel:accepted', data => {
-  energy = Number(data.energy ?? Math.max(0, energy - 2)); energyUpdatedAt = Number(data.energyUpdatedAt || Date.now()); if(account){account.pixelsPlaced=Number(account.pixelsPlaced||0)+Number(data.placed||1);account.brushSize=Number(data.brushSize||1);updateBrushOptions();} updateEnergyUI();
+  energy = Number(data.energy ?? Math.max(0, energy - 0.5)); energyUpdatedAt = Number(data.energyUpdatedAt || Date.now()); if(account){account.pixelsPlaced=Number(account.pixelsPlaced||0)+Number(data.placed||1);account.brushSize=Number(data.brushSize||1);updateBrushOptions();} updateEnergyUI();
 });
 socket.on('pixel:rejected', data => {
   if (Number.isFinite(Number(data.energy))) { energy = Number(data.energy); energyUpdatedAt = Date.now(); updateEnergyUI(); }

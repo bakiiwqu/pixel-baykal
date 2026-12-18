@@ -1,5 +1,7 @@
-# PixelBaykal 7.4
+# PixelBaykal 7.5
 
-- Fırça boyutu seçici mobil ve masaüstünde sürekli görünür olacak şekilde sabitlendi.
-- Katman sırası yükseltildi; harita alanı ve alt araç çubuğunun arkasında kalması engellendi.
-- Stil önbelleği sürümü yenilendi.
+- Büyük ve sürekli açık fırça paneli kaldırıldı.
+- Sağ alta küçük fırça simgeli açma/kapatma butonu eklendi.
+- 1×1, 3×3 ve 5×5 seçenekleri butonun üstünde dikey ve kompakt gösteriliyor.
+- Boyut seçilince seçenek paneli otomatik kapanıyor.
+- Mobil ekran için kontrol boyutları küçültüldü.

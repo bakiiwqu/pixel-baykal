@@ -202,7 +202,7 @@ function publicAccount(account) {
     energy: currentEnergy(account),
     energyUpdatedAt: Number((account.energyGroupHash && energyPools[account.energyGroupHash]?.updatedAt) || account.energyUpdatedAt || Date.now()),
     role: isOwner(account) ? 'owner' : (isAdmin(account) ? 'admin' : (account.role || 'player')),
-    owner: isOwner(account), font: account.font || 'default', frame: isOwner(account) ? (account.frame || 'none') : 'none', profileBackground: isOwner(account) ? (account.profileBackground || 'mint') : 'mint',
+    owner: isOwner(account), font: account.font || 'default', frame: isOwner(account) ? (account.frame || 'none') : 'none', profileBackground: isOwner(account) ? (account.profileBackground || 'mint') : 'mint', profileBackgroundImage: isOwner(account) ? (account.profileBackgroundImage || null) : null,
     brushSize: Number(account.pixelsPlaced || 0) >= 50000 ? 5 : Number(account.pixelsPlaced || 0) >= 10000 ? 3 : 1, muteUntil: Number(account.muteUntil || 0)
   };
 }
@@ -237,7 +237,7 @@ function makeSession(account) {
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '700kb', strict: true }));
+app.use(express.json({ limit: '1mb', strict: true }));
 app.use(express.static(path.join(__dirname, 'public'), {
   etag: true,
   setHeaders(response, filePath) {
@@ -359,12 +359,16 @@ app.put('/api/profile', requireAccount, asyncRoute((req, res) => withMutation(as
   const font = ['default','pixel','serif','mono','rounded','elegant'].includes(req.body?.font) ? req.body.font : (req.account.font || 'default');
   const frame = isOwner(req.account) && ['none','gold','rainbow','diamond','fire','ocean','royal','neon'].includes(req.body?.frame) ? req.body.frame : (req.account.frame || 'none');
   const profileBackground = isOwner(req.account) && ['mint','sunset','aurora','galaxy','ocean','ember','lavender','gold'].includes(req.body?.profileBackground) ? req.body.profileBackground : (req.account.profileBackground || 'mint');
+  const profileBackgroundImage = isOwner(req.account) ? String(req.body?.profileBackgroundImage ?? req.account.profileBackgroundImage ?? '') : '';
+  if (profileBackgroundImage && (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(profileBackgroundImage) || profileBackgroundImage.length > 360000)) {
+    return res.status(400).json({ ok: false, error: 'Arka plan görseli geçersiz veya çok büyük. Daha küçük bir görsel seç.' });
+  }
   if (nickname.length < 2 || nickname.length > 20) return res.status(400).json({ ok: false, error: 'Takma ad 2-20 karakter olmalı.' });
   if (bio.length > 160) return res.status(400).json({ ok: false, error: 'Açıklama en fazla 160 karakter olabilir.' });
   if (banner && (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(banner) || banner.length > 420000)) {
     return res.status(400).json({ ok: false, error: 'Banner geçersiz veya çok büyük. Daha küçük bir görsel seç.' });
   }
-  const nextAccount = { ...req.account, nickname, bio, banner: banner || null, font, frame, profileBackground };
+  const nextAccount = { ...req.account, nickname, bio, banner: banner || null, font, frame, profileBackground, profileBackgroundImage: profileBackgroundImage || null };
   const previousDisplayName = req.account.nickname || req.account.username;
   const nextStats = { ...stats };
   if (previousDisplayName !== nickname && Number(nextStats[previousDisplayName] || 0) > 0) {
@@ -398,7 +402,7 @@ app.get('/api/profile/:username', (req, res) => {
     nickname: account.nickname || account.username,
     bio: account.bio || '',
     banner: account.banner || null,
-    font: account.font || 'default', frame: isOwner(account) ? (account.frame || 'none') : 'none', profileBackground: isOwner(account) ? (account.profileBackground || 'mint') : 'mint', owner: isOwner(account),
+    font: account.font || 'default', frame: isOwner(account) ? (account.frame || 'none') : 'none', profileBackground: isOwner(account) ? (account.profileBackground || 'mint') : 'mint', profileBackgroundImage: isOwner(account) ? (account.profileBackgroundImage || null) : null, owner: isOwner(account),
     avatar: account.avatar || null,
     pixelsPlaced: Number(account.pixelsPlaced || 0),
     createdAt: account.createdAt

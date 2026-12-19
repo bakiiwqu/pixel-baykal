@@ -1,4 +1,5 @@
-# PixelBaykal 7.17.3
+# PixelBaykal 7.17.4
 
-- Tarayıcı sekmesi ve mobil ana ekran simgesi, kullanıcının sağladığı PixelBaykal logosuyla değiştirildi.
-- Kare favicon dosyası, logonun tamamı korunarak şeffaf arka planla oluşturuldu.
+- RB paneli varsayılan olarak gerçekten gizli başlar; yalnızca Admin Panel üzerinden RB alanı seçme işlemi başlatıldığında açılır.
+- RB panelindeki kapatma düğmesi paneli, seçim modunu ve seçili alanı tamamen kapatır.
+- Harita yakınlaştırma dışı seviyelerde LOD hücreleri 1 ekran pikselini aşmayacak şekilde düzeltildi; uzaklaştırınca boş harita hücrelerinin büyümesi azaltıldı.

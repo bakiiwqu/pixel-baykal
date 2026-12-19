@@ -80,14 +80,14 @@ const LAND_TILE_CACHE_LIMIT = 40;
 const LAND_OVERVIEW_ZOOM = 0.05;
 const LAND_OVERVIEW_IMAGE = new Image();
 LAND_OVERVIEW_IMAGE.decoding = 'async';
-LAND_OVERVIEW_IMAGE.src = '/land-overview.png?v=7.17.9';
+LAND_OVERVIEW_IMAGE.src = '/land-overview.png?v=7.17.10';
 LAND_OVERVIEW_IMAGE.addEventListener('load', () => draw());
 let landTileRequestTimer = null;
 let queuedLandTiles = new Map();
 let landTileWorker = null;
 try {
   if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
-    landTileWorker = new Worker('/land-worker.js?v=7.17.9');
+    landTileWorker = new Worker('/land-worker.js?v=7.17.10');
     landTileWorker.onmessage = event => {
       const message = event.data || {};
       if (message.key) pendingLandTiles.delete(message.key);

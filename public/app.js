@@ -22,6 +22,8 @@ let pixels = new Map();
 // Spatial index: draw only pixels in visible 256x256 world chunks.
 const PIXEL_CHUNK_SIZE = 256;
 const pixelChunks = new Map();
+// Raster cache for populated pixel chunks: zooming/panning reuses one bitmap per 256x256 chunk.
+const pixelChunkCanvasCache = new Map();
 let drawQueued = false;
 // Optimistic local pixels are rendered immediately, before the database write completes.
 const pendingOptimistic = new Map();
@@ -95,10 +97,11 @@ const landTileCache = new Map();
 let cachedBackground = null;
 let cachedBackgroundKey = '';
 const LAND_TILE_CELLS = 256;
-const LAND_TILE_CACHE_LIMIT = 40;
+const LAND_TILE_CACHE_LIMIT = 96;
 
 function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // A 2x canvas quadruples fill work on phones. 1.5 keeps text/pixels crisp without the zoom stutter.
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (!width || !height) return;
@@ -250,41 +253,44 @@ function drawFrame() {
     }
   }
 
-  // Pixels use world coordinates, so only this layer receives the camera transform.
+  // Draw cached 256x256 pixel-chunk bitmaps instead of issuing one canvas
+  // operation per pixel on every zoom frame. Cache invalidates only when a
+  // pixel in that chunk changes.
   ctx.save();
   ctx.translate(width / 2 - camera.x * camera.zoom, height / 2 - camera.y * camera.zoom);
   ctx.scale(camera.zoom, camera.zoom);
-  const pixelSize = 1;
-  // At world overview zoom, individual pixels are sub-pixel details.
-  // Avoid thousands of invisible fillRect calls on mobile devices.
-  {
-    const minCX = Math.floor(bounds.minX / PIXEL_CHUNK_SIZE);
-    const maxCX = Math.floor(bounds.maxX / PIXEL_CHUNK_SIZE);
-    const minCY = Math.floor(bounds.minY / PIXEL_CHUNK_SIZE);
-    const maxCY = Math.floor(bounds.maxY / PIXEL_CHUNK_SIZE);
-
-    // Iterate populated chunks only. Scanning every possible chunk coordinate
-    // caused tens of thousands of Map lookups on every animation frame.
-    for (const [chunkId, bucket] of pixelChunks) {
-      const separator = chunkId.indexOf(':');
-      const cx = Number(chunkId.slice(0, separator));
-      const cy = Number(chunkId.slice(separator + 1));
-      if (cx < minCX || cx > maxCX || cy < minCY || cy > maxCY) continue;
-
+  const minCX = Math.floor(bounds.minX / PIXEL_CHUNK_SIZE);
+  const maxCX = Math.floor(bounds.maxX / PIXEL_CHUNK_SIZE);
+  const minCY = Math.floor(bounds.minY / PIXEL_CHUNK_SIZE);
+  const maxCY = Math.floor(bounds.maxY / PIXEL_CHUNK_SIZE);
+  const showGrid = localStorage.getItem('pixel-grid-outline') === 'on' && camera.zoom >= 0.5;
+  ctx.imageSmoothingEnabled = false;
+  for (const [chunkId, bucket] of pixelChunks) {
+    const separator = chunkId.indexOf(':');
+    const cx = Number(chunkId.slice(0, separator));
+    const cy = Number(chunkId.slice(separator + 1));
+    if (cx < minCX || cx > maxCX || cy < minCY || cy > maxCY) continue;
+    const cacheKey = `${chunkId}:${showGrid ? 1 : 0}`;
+    let bitmap = pixelChunkCanvasCache.get(cacheKey);
+    if (!bitmap) {
+      bitmap = document.createElement('canvas');
+      bitmap.width = PIXEL_CHUNK_SIZE;
+      bitmap.height = PIXEL_CHUNK_SIZE;
+      const bctx = bitmap.getContext('2d');
       for (const pixel of bucket.values()) {
-        if (pixel.x < bounds.minX || pixel.x > bounds.maxX || pixel.y < bounds.minY || pixel.y > bounds.maxY) continue;
-        ctx.fillStyle = pixel.color;
-        // A placed pixel is exactly one world cell. Never add a fixed-screen
-        // outline to white pixels: at low zoom that outline made tiny pixels
-        // look oversized and gave white pixels a permanent border.
-        ctx.fillRect(pixel.x, pixel.y, pixelSize, pixelSize);
-        if (localStorage.getItem('pixel-grid-outline') === 'on' && camera.zoom >= 0.5) {
-          ctx.strokeStyle = 'rgba(55,75,80,.28)';
-          ctx.lineWidth = Math.min(0.12, 0.35 / camera.zoom);
-          ctx.strokeRect(pixel.x, pixel.y, 1, 1);
+        const px = pixel.x - cx * PIXEL_CHUNK_SIZE;
+        const py = pixel.y - cy * PIXEL_CHUNK_SIZE;
+        bctx.fillStyle = pixel.color;
+        bctx.fillRect(px, py, 1, 1);
+        if (showGrid) {
+          bctx.strokeStyle = 'rgba(55,75,80,.28)';
+          bctx.lineWidth = 0.12;
+          bctx.strokeRect(px, py, 1, 1);
         }
       }
+      pixelChunkCanvasCache.set(cacheKey, bitmap);
     }
+    ctx.drawImage(bitmap, cx * PIXEL_CHUNK_SIZE, cy * PIXEL_CHUNK_SIZE);
   }
   ctx.restore();
 
@@ -337,6 +343,7 @@ function addPixel(pixel) {
   let bucket = pixelChunks.get(chunkKey);
   if (!bucket) pixelChunks.set(chunkKey, bucket = new Map());
   bucket.set(key, pixel);
+  for (const suffix of [':0', ':1']) pixelChunkCanvasCache.delete(`${chunkKey}${suffix}`);
 }
 function removePixel(x, y) {
   const key = `${x},${y}`;
@@ -344,6 +351,7 @@ function removePixel(x, y) {
   const chunkKey = `${Math.floor(x / PIXEL_CHUNK_SIZE)}:${Math.floor(y / PIXEL_CHUNK_SIZE)}`;
   const bucket = pixelChunks.get(chunkKey);
   if (bucket) { bucket.delete(key); if (!bucket.size) pixelChunks.delete(chunkKey); }
+  for (const suffix of [':0', ':1']) pixelChunkCanvasCache.delete(`${chunkKey}${suffix}`);
 }
 
 function placeAt(screenX, screenY) {
@@ -998,6 +1006,7 @@ document.querySelectorAll('.modal').forEach(modal => modal.addEventListener('cli
 socket.on('world:init', data => {
   pixels.clear();
   pixelChunks.clear();
+  pixelChunkCanvasCache.clear();
   document.getElementById('pixelCount').textContent = Number(data.totalPixels || 0).toLocaleString('tr-TR');
 });
 socket.on('world:overview', list => { (list || []).forEach(addPixel); draw(); });

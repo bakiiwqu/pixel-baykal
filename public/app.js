@@ -19,6 +19,12 @@ let selectedColor = COLORS[0];
 let pixels = new Map();
 // Spatial index: draw only pixels in visible 256x256 world chunks.
 const PIXEL_CHUNK_SIZE = 256;
+// 7.17.12: turn off the old grid outline once; it can still be enabled in Settings.
+if (localStorage.getItem('pixel-grid-outline-version') !== '7.17.12') {
+  localStorage.setItem('pixel-grid-outline', 'off');
+  localStorage.setItem('pixel-grid-outline-version', '7.17.12');
+}
+
 const pixelChunks = new Map();
 let drawQueued = false;
 // Cached canvas background state; required before the first drawFrame().
@@ -83,14 +89,14 @@ const LAND_TILE_CACHE_LIMIT = 40;
 const LAND_OVERVIEW_ZOOM = 0.05;
 const LAND_OVERVIEW_IMAGE = new Image();
 LAND_OVERVIEW_IMAGE.decoding = 'async';
-LAND_OVERVIEW_IMAGE.src = '/land-overview.png?v=7.17.11';
+LAND_OVERVIEW_IMAGE.src = '/land-overview.png?v=7.17.12';
 LAND_OVERVIEW_IMAGE.addEventListener('load', () => draw());
 let landTileRequestTimer = null;
 let queuedLandTiles = new Map();
 let landTileWorker = null;
 try {
   if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
-    landTileWorker = new Worker('/land-worker.js?v=7.17.11');
+    landTileWorker = new Worker('/land-worker.js?v=7.17.12');
     landTileWorker.onmessage = event => {
       const message = event.data || {};
       if (message.key) pendingLandTiles.delete(message.key);
@@ -269,42 +275,34 @@ function drawFrame() {
     scheduleLandTileRequests(missingTiles);
   }
 
-  // Pixels use world coordinates, so only this layer receives the camera transform.
-  // Draw only cells intersecting the actual viewport, not the 120px prefetch margin.
-  ctx.save();
-  ctx.translate(width / 2 - camera.x * camera.zoom, height / 2 - camera.y * camera.zoom);
-  ctx.scale(camera.zoom, camera.zoom);
-  if (camera.zoom >= 0.18) {
-    const pixelMinX = Math.max(0, Math.floor(leftWorld) - 1);
-    const pixelMinY = Math.max(0, Math.floor(topWorld) - 1);
-    const pixelMaxX = Math.min(WORLD_SIZE - 1, Math.ceil(rightWorld) + 1);
-    const pixelMaxY = Math.min(WORLD_SIZE - 1, Math.ceil(bottomWorld) + 1);
-    const minCX = Math.floor(pixelMinX / PIXEL_CHUNK_SIZE);
-    const maxCX = Math.floor(pixelMaxX / PIXEL_CHUNK_SIZE);
-    const minCY = Math.floor(pixelMinY / PIXEL_CHUNK_SIZE);
-    const maxCY = Math.floor(pixelMaxY / PIXEL_CHUNK_SIZE);
-    const showPixelGridOutline = camera.zoom >= 0.5 && localStorage.getItem('pixel-grid-outline') === 'on';
-
-    // Look up only chunk coordinates under the current viewport. The old code
-    // iterated every chunk ever downloaded, so panning made later zooms slower.
-    for (let cy = minCY; cy <= maxCY; cy++) {
-      for (let cx = minCX; cx <= maxCX; cx++) {
-        const bucket = pixelChunks.get(`${cx}:${cy}`);
-        if (!bucket) continue;
-        for (const pixel of bucket.values()) {
-          if (pixel.x < pixelMinX || pixel.x > pixelMaxX || pixel.y < pixelMinY || pixel.y > pixelMaxY) continue;
-          ctx.fillStyle = pixel.color;
-          ctx.fillRect(pixel.x, pixel.y, 1, 1);
-          if (showPixelGridOutline) {
-            ctx.strokeStyle = 'rgba(55,75,80,.28)';
-            ctx.lineWidth = Math.min(0.12, 0.35 / camera.zoom);
-            ctx.strokeRect(pixel.x, pixel.y, 1, 1);
-          }
-        }
-      }
+  // Render every already-loaded pixel at every zoom level. Zooming out must
+  // never delete or hide the pixel data; sub-pixel cells naturally merge on screen.
+  // Iterate only loaded chunks and paint in screen space so adjacent colored
+  // cells share identical rounded edges instead of showing anti-aliased seams.
+  const pixelMinX = Math.max(0, Math.floor(leftWorld) - 1);
+  const pixelMinY = Math.max(0, Math.floor(topWorld) - 1);
+  const pixelMaxX = Math.min(WORLD_SIZE - 1, Math.ceil(rightWorld) + 1);
+  const pixelMaxY = Math.min(WORLD_SIZE - 1, Math.ceil(bottomWorld) + 1);
+  const minCX = Math.floor(pixelMinX / PIXEL_CHUNK_SIZE);
+  const maxCX = Math.floor(pixelMaxX / PIXEL_CHUNK_SIZE);
+  const minCY = Math.floor(pixelMinY / PIXEL_CHUNK_SIZE);
+  const maxCY = Math.floor(pixelMaxY / PIXEL_CHUNK_SIZE);
+  for (const [chunkId, bucket] of pixelChunks) {
+    const split = chunkId.indexOf(':');
+    const cx = Number(chunkId.slice(0, split));
+    const cy = Number(chunkId.slice(split + 1));
+    if (cx < minCX || cx > maxCX || cy < minCY || cy > maxCY) continue;
+    for (const pixel of bucket.values()) {
+      if (pixel.x < pixelMinX || pixel.x > pixelMaxX || pixel.y < pixelMinY || pixel.y > pixelMaxY) continue;
+      const sx0 = Math.round((pixel.x - camera.x) * camera.zoom + width / 2);
+      const sy0 = Math.round((pixel.y - camera.y) * camera.zoom + height / 2);
+      const sx1 = Math.round((pixel.x + 1 - camera.x) * camera.zoom + width / 2);
+      const sy1 = Math.round((pixel.y + 1 - camera.y) * camera.zoom + height / 2);
+      if (sx1 <= sx0 || sy1 <= sy0) continue;
+      ctx.fillStyle = pixel.color;
+      ctx.fillRect(sx0, sy0, sx1 - sx0, sy1 - sy0);
     }
   }
-  ctx.restore();
 
   if(activeTemplate && templateImage?.complete && templateOverlayVisible){
     ctx.save(); ctx.translate(width/2-camera.x*camera.zoom,height/2-camera.y*camera.zoom); ctx.scale(camera.zoom,camera.zoom); ctx.globalAlpha=templateMoveMode?0.92:0.88; ctx.imageSmoothingEnabled=false; ctx.drawImage(templateImage,activeTemplate.x,activeTemplate.y,activeTemplate.width,activeTemplate.height);

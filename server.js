@@ -773,10 +773,15 @@ io.on('connection', socket => {
         const px=x+dx, py=y+dy;
         if (px>=0 && py>=0 && px<WORLD_SIZE && py<WORLD_SIZE) {
           if (payload?.landOnly && !isLandWorld(px, py, WORLD_SIZE)) continue;
+          const existing = pixels[`${px},${py}`] || null;
+          // Empty map background is already white. Never create a white pixel
+          // on an empty cell, and never charge for repainting the same color.
+          if (!existing && color === '#ffffff') continue;
+          if (existing && String(existing.color || '').toLowerCase() === color) continue;
           cells.push({x:px,y:py});
         }
       }
-      if (!cells.length) return reject('bounds', payload?.landOnly ? 'Fırçanın altında boyanabilir kara yok.' : 'Harita sınırlarının dışına çıkıldı.');
+      if (!cells.length) return reject('nochange', color === '#ffffff' ? 'Boş alana beyaz piksel koyamazsın; aynı renk de yeniden boyanmaz.' : 'Bu alanda boyanacak yeni renkli piksel yok.');
       const groupKey = account.energyGroupHash || bindEnergyGroup(account, socket.handshake.address);
       const pool = energyPools[groupKey] || (energyPools[groupKey]={energy:ENERGY_MAX,updatedAt:now});
       const hasInfiniteEnergy = isOwner(account) || Boolean(account.infiniteEnergy);

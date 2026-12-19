@@ -1,7 +1,7 @@
-# PixelBaykal 7.17.5
+# PixelBaykal 7.17.6
 
-- Fırça boyutu menüsüne “Yalnızca karayı boya” seçeneği eklendi.
-- Seçenek hem kalemle sürükleyerek çizimde hem tek dokunuşla piksel yerleştirmede geçerlidir.
-- 3×3 ve 5×5 fırçalarda yalnızca kara hücreleri yerleştirilir; deniz hücreleri atlanır.
-- Kara kontrolü sunucuda da doğrulanır; istemci tarafındaki değişiklik tek başına yeterli değildir.
-- Tercih cihazda hatırlanır.
+- Boş hücrelere beyaz piksel yerleştirilmesi istemci ve sunucu tarafında engellendi.
+- Aynı renkteki mevcut piksele tekrar boya uygulanması engellendi; enerji ve istatistik harcanmaz.
+- Beyaz piksellere özel zorunlu dış çizgi kaldırıldı.
+- Piksel kenar çizgileri yalnızca ayarlardan açıldığında, yakınlaştırılmış görünümde gösterilir.
+- Piksel çizimi tek dünya hücresi boyutunda tutulur; sabit ekran kalınlıklı kenarlıkların uzaklaştırmada pikseli büyütmesi önlendi.

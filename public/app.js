@@ -274,8 +274,15 @@ function drawFrame() {
       for (const pixel of bucket.values()) {
         if (pixel.x < bounds.minX || pixel.x > bounds.maxX || pixel.y < bounds.minY || pixel.y > bounds.maxY) continue;
         ctx.fillStyle = pixel.color;
+        // A placed pixel is exactly one world cell. Never add a fixed-screen
+        // outline to white pixels: at low zoom that outline made tiny pixels
+        // look oversized and gave white pixels a permanent border.
         ctx.fillRect(pixel.x, pixel.y, pixelSize, pixelSize);
-        if (camera.zoom >= 0.08 && pixel.color.toLowerCase() === '#ffffff') { ctx.strokeStyle = 'rgba(75,90,95,.38)'; ctx.lineWidth = 0.65 / camera.zoom; ctx.strokeRect(pixel.x, pixel.y, 1, 1); } else if (localStorage.getItem('pixel-grid-outline') === 'on' && camera.zoom >= 0.08) { ctx.strokeStyle = 'rgba(55,75,80,.42)'; ctx.lineWidth = 0.65 / camera.zoom; ctx.strokeRect(pixel.x, pixel.y, 1, 1); }
+        if (localStorage.getItem('pixel-grid-outline') === 'on' && camera.zoom >= 0.5) {
+          ctx.strokeStyle = 'rgba(55,75,80,.28)';
+          ctx.lineWidth = Math.min(0.12, 0.35 / camera.zoom);
+          ctx.strokeRect(pixel.x, pixel.y, 1, 1);
+        }
       }
     }
   }
@@ -372,6 +379,11 @@ function placeAt(screenX, screenY) {
       if (landOnlyPaint && !isLandWorld(x, y, WORLD_SIZE)) continue;
       const key = `${x},${y}`;
       const previous = pixels.get(key) || null;
+      // Empty map cells are not pixels. White is the map's empty-land color,
+      // so don't let a white brush manufacture invisible pixels on them.
+      if (!previous && color.toLowerCase() === '#ffffff') continue;
+      // Repainting a cell with its current color is a no-op.
+      if (previous && String(previous.color).toLowerCase() === color.toLowerCase()) continue;
       previousPixels[key] = previous;
       if (!previous) newPixels++;
       const optimistic = { x, y, color, by: username || 'Sen', optimistic: true, requestId, at: now };
@@ -380,7 +392,7 @@ function placeAt(screenX, screenY) {
       keys.push(key);
     }
   }
-  if (!keys.length) { toast(landOnlyPaint ? 'Fırçanın altında boyanabilir kara yok.' : 'Boyanabilir alan bulunamadı.'); return; }
+  if (!keys.length) { toast(color.toLowerCase() === '#ffffff' ? 'Boş alana beyaz piksel koyamazsın; aynı renk de yeniden boyanmaz.' : (landOnlyPaint ? 'Fırçanın altında boyanabilir kara yok veya pikseller zaten aynı renkte.' : 'Boyanabilir yeni alan bulunamadı.')); return; }
   pendingPaints.set(requestId, { keys, previousPixels, count: keys.length, newPixels });
   if (account && keys.length) {
     account.pixelsPlaced = Number(account.pixelsPlaced || 0) + keys.length;

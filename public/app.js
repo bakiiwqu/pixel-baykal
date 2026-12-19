@@ -148,7 +148,7 @@ function drawFrame() {
   // right/bottom part of high-DPI mobile canvases black.
   const dpr = canvas.width / width || 1;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const winterTheme = document.body.dataset.theme === 'newyear';
+  const winterTheme = false;
   const backgroundKey = `${winterTheme ? 'winter' : 'standard'}:${width}:${height}`;
   if (cachedBackgroundKey !== backgroundKey) {
     cachedBackgroundKey = backgroundKey;
@@ -176,12 +176,12 @@ function drawFrame() {
   const rightWorld = camera.x + width / (2 * camera.zoom);
   const bottomWorld = camera.y + height / (2 * camera.zoom);
   const tileWorldSize = LAND_TILE_CELLS * cellWorld;
-  const themeCacheKey = winterTheme ? 'winter' : 'standard';
+  const themeCacheKey = 'standard';
   const minTileX = Math.max(0, Math.floor(leftWorld / tileWorldSize));
   const minTileY = Math.max(0, Math.floor(topWorld / tileWorldSize));
   const maxTileX = Math.min(Math.ceil(WORLD_SIZE / tileWorldSize) - 1, Math.floor(rightWorld / tileWorldSize));
   const maxTileY = Math.min(Math.ceil(WORLD_SIZE / tileWorldSize) - 1, Math.floor(bottomWorld / tileWorldSize));
-  ctx.fillStyle = '#f7f8f3';
+  ctx.fillStyle = '#ffffff';
   ctx.imageSmoothingEnabled = false;
 
   for (let ty = minTileY; ty <= maxTileY; ty++) {
@@ -198,7 +198,7 @@ function drawFrame() {
         const tileMaxX = tileMinX + tileWorldSize;
         const tileMaxY = tileMinY + tileWorldSize;
         tileCtx.setTransform(1 / cellWorld, 0, 0, 1 / cellWorld, -tileMinX / cellWorld, -tileMinY / cellWorld);
-        tileCtx.fillStyle = winterTheme ? '#e8f1f4' : '#f7f8f3';
+        tileCtx.fillStyle = '#ffffff';
         for (const item of landPaths) {
           if (item.maxX < tileMinX || item.minX > tileMaxX || item.maxY < tileMinY || item.minY > tileMaxY) continue;
           tileCtx.fill(item.path);
@@ -232,10 +232,10 @@ function drawFrame() {
   ctx.save();
   ctx.translate(width / 2 - camera.x * camera.zoom, height / 2 - camera.y * camera.zoom);
   ctx.scale(camera.zoom, camera.zoom);
-  const pixelSize = camera.zoom < 1 ? 1 / camera.zoom : 1;
+  const pixelSize = 1;
   // At world overview zoom, individual pixels are sub-pixel details.
   // Avoid thousands of invisible fillRect calls on mobile devices.
-  if (camera.zoom >= 0.075) {
+  {
     const minCX = Math.floor(bounds.minX / PIXEL_CHUNK_SIZE);
     const maxCX = Math.floor(bounds.maxX / PIXEL_CHUNK_SIZE);
     const minCY = Math.floor(bounds.minY / PIXEL_CHUNK_SIZE);
@@ -253,6 +253,7 @@ function drawFrame() {
         if (pixel.x < bounds.minX || pixel.x > bounds.maxX || pixel.y < bounds.minY || pixel.y > bounds.maxY) continue;
         ctx.fillStyle = pixel.color;
         ctx.fillRect(pixel.x, pixel.y, pixelSize, pixelSize);
+        if (pixel.color.toLowerCase() === '#ffffff' && camera.zoom >= 0.35) { ctx.strokeStyle = 'rgba(70,85,90,.55)'; ctx.lineWidth = Math.min(1, 0.35 / camera.zoom); ctx.strokeRect(pixel.x, pixel.y, 1, 1); }
       }
     }
   }
@@ -631,30 +632,25 @@ function renderFeatures(){
 function showFeatureTab(tab){
  const v=document.getElementById('featureView');if(!v)return;
  if(tab==='statistics'){
-  v.innerHTML='<h3>İstatistikler</h3><p>Hesabının gerçek ilerleme verileri.</p><div id="detailedStats" class="detailed-stats"><div class="stats-loading">İstatistikler yükleniyor…</div></div>';
-  fetch('/api/profile/'+encodeURIComponent(username)).then(r=>r.json()).then(data=>{
-   if(!data.profile)throw new Error('İstatistikler alınamadı.');
-   const p=data.profile,root=document.getElementById('detailedStats');if(!root)return;
-   const cards=[['PİKSEL',Number(p.pixelsPlaced||0).toLocaleString('tr-TR')],['SEVİYE',String(p.level||1)],['SIRALAMA',p.rank?`#${p.rank}`:'—'],['ŞABLON',String(p.templatesCount||0)],['DÜNYADAKİ PİKSEL',Number(p.worldTotalPixels||0).toLocaleString('tr-TR')],['KLAN',p.clan||'Yok'],['ROL',p.role==='owner'?'OWNER':p.role==='admin'?'ADMIN':p.role==='moderator'?'MOD':'OYUNCU'],['KATILIM',p.createdAt?new Date(p.createdAt).toLocaleDateString('tr-TR'):'—']];
-   root.innerHTML=cards.map(([k,val])=>`<div class="detailed-stat"><small>${escapeFeature(k)}</small><strong>${escapeFeature(val)}</strong></div>`).join('');
-  }).catch(e=>{const root=document.getElementById('detailedStats');if(root)root.textContent=e.message;});
+  v.innerHTML='<h3>Günlük sıralama</h3><p>Bugün en çok piksel yerleştiren oyuncular.</p><div id="detailedStats" class="detailed-stats"><div class="stats-loading">Sıralama yükleniyor…</div></div>';
+  fetch('/api/leaderboard/daily').then(r=>r.json()).then(data=>{const root=document.getElementById('detailedStats');if(!root)return;const rows=data.leaderboard||[];root.innerHTML=rows.length?rows.map((u,i)=>`<div class="detailed-stat"><small>#${i+1} · ${escapeFeature(u.name)}</small><strong>${Number(u.count||0).toLocaleString('tr-TR')} px</strong></div>`).join(''):'Bugün henüz sıralama verisi yok.';}).catch(e=>{const root=document.getElementById('detailedStats');if(root)root.textContent=e.message;});
  }else if(tab==='templates'){
   v.innerHTML=`<h3>Şablonlarım</h3><p>Görseli seçtiğinde doğrudan haritaya geçersin. Parmağınla sürükleyerek taşı, iki parmağınla yakınlaştırıp küçülterek boyutlandır. Bitirince Tamam'a bas.</p><label>Şablon adı<input id="tplName" placeholder="Şablon adı" maxlength="32"></label><label>Galeriden görsel seç<input id="tplFile" type="file" accept="image/png,image/jpeg,image/webp"></label><label class="template-overlay-setting"><input id="tplOverlayVisible" type="checkbox" ${templateOverlayVisible?'checked':''}> Şablonu normal modda da haritada göster</label><div id="tplList"></div>`;
   document.getElementById('tplOverlayVisible').onchange=e=>{templateOverlayVisible=e.target.checked;localStorage.setItem('pixel-template-overlay',templateOverlayVisible?'on':'off');draw();};
   const list=document.getElementById('tplList');(featureData.templates||[]).forEach(t=>{const row=document.createElement('div');row.className='feature-row';row.innerHTML=`<img src="${t.image}"><span>${escapeFeature(t.name)}<small>${t.x}, ${t.y} · ${t.width}×${t.height}</small></span>`;const use=document.createElement('button');use.textContent='Seç';use.onclick=()=>activateTemplate(t,false);const move=document.createElement('button');move.textContent='Düzenle';move.onclick=()=>activateTemplate(t,true);const del=document.createElement('button');del.textContent='Sil';del.onclick=async()=>{await featureApi('/api/templates/'+t.id,'DELETE');if(activeTemplate?.id===t.id){activeTemplate=null;templateImage=null;localStorage.removeItem('pixel-active-template');draw();}await loadFeatures();showFeatureTab('templates');};row.append(use,move,del);list.append(row);});
   document.getElementById('tplFile').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;const im=await featureImage(f,512);const name=document.getElementById('tplName').value.trim()||f.name.replace(/\.[^.]+$/,'').slice(0,32)||'Şablon';const tx=Math.round(WORLD_SIZE*(35+180)/360-im.width/2);const ty=Math.round(mapY(39)-im.height/2);const result=await featureApi('/api/templates','POST',{name,image:im.data,x:tx,y:ty,width:im.width,height:im.height});const item=result.template||result;await loadFeatures();activateTemplate(item,true,true);toast('Şablon haritaya eklendi. Taşı ve boyutlandır, sonra Tamam’a bas.');}catch(err){toast(err.message||'Şablon yüklenemedi.');e.target.value='';}};
  }else if(tab==='clans'){
-  v.innerHTML=`<h3>Klanlar</h3><p>Klan kurmak için 100.000, katılmak için 25.000 toplam piksel gerekir. Her oyuncu tek klana üye olabilir.</p>${featureData.clan?`<h3>${escapeFeature(featureData.clan.name)}</h3><p>${escapeFeature(featureData.clan.description||'')}</p><p>${featureData.clan.members.length} üye</p><button id="leaveClan">Klandan ayrıl</button>`:`<label>Klan adı<input id="clanName" maxlength="24"></label><label>Açıklama<input id="clanDesc" maxlength="160"></label><button id="createClan">Klan kur</button>`}<div id="clanList"></div>`;
+  v.innerHTML=`<h3>Klanlar</h3><p>Klan kurmak için 100.000, katılmak için 25.000 toplam piksel gerekir. Her oyuncu tek klana üye olabilir.</p>${featureData.clan?`<h3>${escapeFeature(featureData.clan.name)}</h3><p>${escapeFeature(featureData.clan.description||'')}</p><p>${featureData.clan.members.length} üye</p><button id="leaveClan">Klandan ayrıl</button>`:`<label>Klan adı<input id="clanName" maxlength="24"></label><label>Açıklama<input id="clanDesc" maxlength="160"></label><label>Klan görseli<input id="clanImage" type="file" accept="image/png,image/jpeg,image/webp"></label><button id="createClan">Klan kur</button>`}<div id="clanList"></div>`;
   if(featureData.clan)document.getElementById('leaveClan').onclick=async()=>{try{await featureApi('/api/clans/leave','POST',{});await loadFeatures();}catch(e){toast(e.message);}};
-  else document.getElementById('createClan').onclick=async()=>{try{await featureApi('/api/clans','POST',{name:document.getElementById('clanName').value,description:document.getElementById('clanDesc').value});toast('Klan kuruldu.');await loadFeatures();}catch(e){toast(e.message);}};
-  const list=document.getElementById('clanList');(featureData.clans||[]).forEach(c=>{const r=document.createElement('div');r.className='feature-row';r.innerHTML=`<span><b>${escapeFeature(c.name)}</b><small>${c.members} üye · ${escapeFeature(c.description||'')}</small></span>`;const b=document.createElement('button');b.textContent='Katıl';b.onclick=async()=>{try{await featureApi('/api/clans/'+c.id+'/join','POST',{});toast('Klana katıldın.');await loadFeatures();}catch(e){toast(e.message);}};if(!featureData.clan)r.append(b);list.append(r);});
+  else document.getElementById('createClan').onclick=async()=>{try{const file=document.getElementById('clanImage').files[0];const image=file?(await featureImage(file,512)).data:null;await featureApi('/api/clans','POST',{name:document.getElementById('clanName').value,description:document.getElementById('clanDesc').value,image});toast('Klan kuruldu.');await loadFeatures();}catch(e){toast(e.message);}};
+  const list=document.getElementById('clanList');(featureData.clans||[]).forEach(c=>{const r=document.createElement('div');r.className='feature-row';r.innerHTML=`${c.image?`<img src="${c.image}" alt="Klan görseli">`:''}<span><b>${escapeFeature(c.name)}</b><small>${c.members} üye · ${Number(c.totalPixels||0).toLocaleString('tr-TR')} toplam px · ${escapeFeature(c.description||'')}</small></span>`;const b=document.createElement('button');b.textContent='Katıl';b.onclick=async()=>{try{await featureApi('/api/clans/'+c.id+'/join','POST',{});toast('Klana katıldın.');await loadFeatures();}catch(e){toast(e.message);}};if(!featureData.clan)r.append(b);list.append(r);});
  }else if(tab==='posts'){
-  v.innerHTML=`<h3>Topluluk gönderileri</h3><label>Başlık<input id="postTitle" maxlength="40"></label><label>Açıklama<textarea id="postDesc" maxlength="240"></textarea></label><label>Şablon görseli<input id="postFile" type="file" accept="image/png,image/jpeg,image/webp"></label><button id="postPublish">Yayınla</button><div id="postList"></div>`;
-  document.getElementById('postPublish').onclick=async()=>{try{const f=document.getElementById('postFile').files[0];if(!f)throw Error('Görsel seç.');const im=await featureImage(f,512);await featureApi('/api/posts','POST',{title:document.getElementById('postTitle').value,description:document.getElementById('postDesc').value,image:im.data});toast('Gönderi yayınlandı.');await loadFeatures();showFeatureTab('posts');}catch(e){toast(e.message);}};
+  v.innerHTML=`<h3>Topluluk gönderileri</h3><label>Başlık<input id="postTitle" maxlength="40"></label><label>Açıklama<textarea id="postDesc" maxlength="240"></textarea></label><label>Paylaşılacak şablon<select id="postTemplate">${(featureData.templates||[]).map(t=>`<option value="${t.id}">${escapeFeature(t.name)}</option>`).join('')}</select></label><button id="postPublish">Yayınla</button><div id="postList"></div>`;
+  document.getElementById('postPublish').onclick=async()=>{try{const t=(featureData.templates||[]).find(x=>x.id===document.getElementById('postTemplate').value);if(!t)throw Error('Önce Şablonlarım bölümünden bir şablon ekle.');await featureApi('/api/posts','POST',{title:document.getElementById('postTitle').value,description:document.getElementById('postDesc').value,templateId:t.id});toast('Gönderi yayınlandı.');await loadFeatures();showFeatureTab('posts');}catch(e){toast(e.message);}};
   const list=document.getElementById('postList');(featureData.posts||[]).forEach(p=>{const r=document.createElement('div');r.className='feature-row';r.innerHTML=`<img src="${p.image}"><span><b>${escapeFeature(p.title)}</b><small>${escapeFeature(p.author)} · ${escapeFeature(p.description||'')}</small></span>`;const b=document.createElement('button');b.textContent='Şablonlarıma ekle';b.onclick=async()=>{try{await featureApi('/api/posts/'+p.id+'/add-template','POST',{x:Math.floor(camera.x),y:Math.floor(camera.y)});toast('Şablonlarına eklendi.');await loadFeatures();}catch(e){toast(e.message);}};r.append(b);list.append(r);});
  }else if(tab==='settings'){
-  v.innerHTML=`<h3>Görünüm</h3><label>Arayüz teması<select id="themeChoice"><option value="newyear">🎄 Yılbaşı 2027</option><option value="mint">Mint</option><option value="dark">Koyu</option><option value="ocean">Okyanus</option><option value="sunset">Gün batımı</option></select></label><label class="template-overlay-setting"><input id="templateOverlayChoice" type="checkbox" ${templateOverlayVisible?'checked':''}> Şablonları normal modda göster</label><p>Tema ve şablon görünümü bu cihazda saklanır.</p>`;
-  const sel=document.getElementById('themeChoice');sel.value=localStorage.getItem('pixel-theme')||'newyear';sel.onchange=()=>{document.body.dataset.theme=sel.value;localStorage.setItem('pixel-theme',sel.value);localStorage.setItem('pixel-theme-version','1');draw();};document.getElementById('templateOverlayChoice').onchange=e=>{templateOverlayVisible=e.target.checked;localStorage.setItem('pixel-template-overlay',templateOverlayVisible?'on':'off');draw();};
+  v.innerHTML=`<h3>Görünüm</h3><label>Arayüz teması<select id="themeChoice"><option value="mint">Mint</option><option value="dark">Koyu</option><option value="ocean">Okyanus</option><option value="sunset">Gün batımı</option></select></label><label class="template-overlay-setting"><input id="templateOverlayChoice" type="checkbox" ${templateOverlayVisible?'checked':''}> Şablonları normal modda göster</label><p>Tema ve şablon görünümü bu cihazda saklanır.</p>`;
+  const sel=document.getElementById('themeChoice');sel.value=localStorage.getItem('pixel-theme')==='newyear'?'mint':(localStorage.getItem('pixel-theme')||'mint');sel.onchange=()=>{document.body.dataset.theme=sel.value;localStorage.setItem('pixel-theme',sel.value);localStorage.setItem('pixel-theme-version','1');draw();};document.getElementById('templateOverlayChoice').onchange=e=>{templateOverlayVisible=e.target.checked;localStorage.setItem('pixel-template-overlay',templateOverlayVisible?'on':'off');draw();};
  }else if(tab==='staff'){
   v.innerHTML=`<h3>Yetki yönetimi</h3><label>Kullanıcı adı<input id="staffName"></label><label>Rol<select id="staffRole"><option value="player">Oyuncu</option><option value="moderator">Moderatör</option><option value="admin">Admin</option></select></label><button id="staffSave">Yetkiyi kaydet</button><hr><label>Banlanacak kullanıcı<input id="banName"></label><button id="banUser">Kalıcı ban</button><button id="unbanUser">Banı kaldır</button>`;
   document.getElementById('staffSave').onclick=async()=>{try{await featureApi('/api/owner/role','POST',{username:document.getElementById('staffName').value,role:document.getElementById('staffRole').value});toast('Yetki güncellendi.');}catch(e){toast(e.message);}};
@@ -766,11 +762,11 @@ function togglePanel(id) {
   }
   document.getElementById('paletteToggle').classList.toggle('active', id === 'palettePanel' && shouldOpen);
   document.getElementById('chatToggle').classList.toggle('active', id === 'chatPanel' && shouldOpen);
-  document.getElementById('leaderToggle').classList.toggle('active', id === 'leaderPanel' && shouldOpen);
+
 }
 document.getElementById('paletteToggle').addEventListener('click', () => togglePanel('palettePanel'));
 document.getElementById('chatToggle').addEventListener('click', () => togglePanel('chatPanel'));
-document.getElementById('leaderToggle').addEventListener('click', () => togglePanel('leaderPanel'));
+
 document.getElementById('pencilToggle').addEventListener('click', () => { pencilMode=!pencilMode; document.getElementById('pencilToggle').classList.toggle('active',pencilMode); document.getElementById('mapHint').textContent=pencilMode?'Kalem açık · Tek parmakla çiz, iki parmakla yakınlaştır':'Renk seç · Karaya dokun'; toast(pencilMode?'Kalem modu açıldı':'Kalem modu kapatıldı'); });
 function showPaintModeMenu(){document.getElementById('paintModeMenu').hidden=false;}
 document.getElementById('pencilToggle').addEventListener('contextmenu',e=>{e.preventDefault();showPaintModeMenu();});
@@ -786,7 +782,7 @@ document.querySelectorAll('[data-close]').forEach(button => button.addEventListe
   document.getElementById(button.dataset.close).classList.remove('open');
   if (button.dataset.close === 'chatPanel') { chatOpen = false; document.getElementById('chatToggle').classList.remove('active'); }
   if (button.dataset.close === 'palettePanel') document.getElementById('paletteToggle').classList.remove('active');
-  if (button.dataset.close === 'leaderPanel') document.getElementById('leaderToggle').classList.remove('active');
+
 }));
 
 COLORS.forEach(color => {
@@ -832,6 +828,7 @@ document.getElementById('chatForm').addEventListener('submit', event => {
 
 function updateLeaderboard(items) {
   const root = document.getElementById('leaderboard');
+  if (!root) return;
   root.replaceChildren();
   if (!items || !items.length) {
     const empty = document.createElement('div'); empty.className = 'system-message'; empty.textContent = 'İlk pikselleri yerleştir, liderlik tablosuna gir!'; root.append(empty); return;
@@ -906,6 +903,7 @@ socket.on('viewport:data', data => { (data.pixels || []).forEach(addPixel); draw
 socket.on('pixel:placed', pixel => { addPixel(pixel); draw(); });
 socket.on('pixels:placed', list => { (list || []).forEach(addPixel); draw(); });
 socket.on('pixel:removed', point => { removePixel(point.x, point.y); draw(); });
+socket.on('pixels:reset-area', area => { for (const pixel of [...pixels.values()]) if(pixel.x>=area.x1&&pixel.x<=area.x2&&pixel.y>=area.y1&&pixel.y<=area.y2) removePixel(pixel.x,pixel.y); draw(); });
 socket.on('pixel:accepted', data => {
   const pending=pendingPaints.get(data.requestId);if(pending)pendingPaints.delete(data.requestId);
   energy = Number(data.energy ?? Math.max(0, energy - 0.5)); energyUpdatedAt = Number(data.energyUpdatedAt || Date.now());
@@ -971,8 +969,9 @@ window.addEventListener('pageshow', () => { if (savedToken) restoreSession(); })
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && savedToken) restoreSession();
 });
-if(localStorage.getItem('pixel-theme-version')!=='1'){localStorage.setItem('pixel-theme','newyear');localStorage.setItem('pixel-theme-version','1');}
-document.body.dataset.theme=localStorage.getItem('pixel-theme')||'newyear';
+if(localStorage.getItem('pixel-theme')==='newyear')localStorage.setItem('pixel-theme','mint');
+if(!localStorage.getItem('pixel-theme'))localStorage.setItem('pixel-theme','mint');
+document.body.dataset.theme=localStorage.getItem('pixel-theme');
 resize();
 window.addEventListener('keydown', event => {
   if (event.target && ['INPUT', 'TEXTAREA'].includes(event.target.tagName)) return;

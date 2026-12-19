@@ -62,17 +62,10 @@
       <form id="chatForm" class="chat-form"><input id="chatInput" maxlength="180" placeholder="Mesajını yaz..." autocomplete="off"><button aria-label="Gönder">➤</button></form>
       <div class="panel-foot">Sohbet geçmişi kaydedilir. Saygılı ol, birlikte güzel bir dünya oluşturalım.</div>
     </aside>
-
-    <aside id="leaderPanel" class="floating-panel side-panel leader-panel">
-      <div class="panel-head"><div><strong>Pixel liderleri <i class="holiday-mini" aria-hidden="true">🎁</i></strong><small>En çok piksel yerleştirenler</small></div><button class="close-panel" data-close="leaderPanel" aria-label="Liderleri kapat">×</button></div>
-      <div id="leaderboard" class="leaderboard"><div class="system-message">Liderlik tablosu yükleniyor…</div></div>
-    </aside>
-
-    <nav class="bottom-dock" aria-label="Ana araçlar">
+<nav class="bottom-dock" aria-label="Ana araçlar">
       <button id="paletteToggle" class="dock-button holiday-dock" aria-label="Renkleri aç"><span class="dock-color" id="dockColor"></span><small>Renk</small></button>
       <button id="chatToggle" class="dock-button holiday-dock" aria-label="Sohbeti aç"><span class="dock-icon">▤<i id="chatUnread" hidden></i></span><small>Sohbet</small></button>
-      <button id="leaderToggle" class="dock-button holiday-dock" aria-label="Liderlik tablosunu aç"><span class="dock-icon">♛</span><small>Liderler</small></button>
-      <button id="pencilToggle" class="dock-button holiday-dock" aria-label="Kalem modunu aç"><span class="dock-icon">✎</span><small>Kalem</small></button><div id="paintModeMenu" class="paint-mode-menu" hidden><button data-paint-mode="normal">Normal</button><button data-paint-mode="template">Şablon</button></div>
+<button id="pencilToggle" class="dock-button holiday-dock" aria-label="Kalem modunu aç"><span class="dock-icon">✎</span><small>Kalem</small></button><div id="paintModeMenu" class="paint-mode-menu" hidden><button data-paint-mode="normal">Normal</button><button data-paint-mode="template">Şablon</button></div>
     </nav>
     <div id="brushControl" class="brush-control">
       <div id="brushPicker" class="brush-picker" aria-label="Fırça boyutu" hidden>
@@ -86,7 +79,7 @@
 
   <div id="profileModal" class="modal hidden">
     <section class="modal-card profile-card">
-      <button class="modal-close" data-close="profileModal" aria-label="Kapat">×</button><div class="profile-holiday-garland" aria-hidden="true">🎄　❄️　🍬　⭐　🍪　❄️　🎄</div><nav class="profile-tabs" aria-label="Profil menüsü"><button data-profile-tab="profile" class="active">Profil</button><button data-profile-tab="statistics">İstatistikler</button><button data-profile-tab="clans">Klanlar</button><button data-profile-tab="posts">Gönderiler</button><button data-profile-tab="templates">Şablonlar</button><button data-profile-tab="settings">Ayarlar</button><button id="staffProfileTab" data-profile-tab="staff" hidden>Yetkiler</button></nav>
+      <button class="modal-close" data-close="profileModal" aria-label="Kapat">×</button><nav class="profile-tabs" aria-label="Profil menüsü"><button data-profile-tab="profile" class="active">Profil</button><button data-profile-tab="statistics">İstatistikler</button><button data-profile-tab="clans">Klanlar</button><button data-profile-tab="posts">Gönderiler</button><button data-profile-tab="templates">Şablonlar</button><button data-profile-tab="settings">Ayarlar</button><button id="staffProfileTab" data-profile-tab="staff" hidden>Yetkiler</button></nav>
       <div id="profileMainContent">
       <div id="profileBannerPreview" class="profile-banner"><label for="bannerInput" class="banner-edit">Banner değiştir</label><input id="bannerInput" type="file" accept="image/png,image/jpeg,image/webp" hidden></div>
       <div class="profile-avatar-wrap"><img id="profileAvatarPreview" alt="Profil fotoğrafı" hidden><span id="profileAvatarLetter">?</span><label id="avatarEdit" for="avatarInput" class="avatar-edit" title="Profil fotoğrafını değiştir">＋</label><input id="avatarInput" type="file" accept="image/png,image/jpeg,image/webp" hidden></div>

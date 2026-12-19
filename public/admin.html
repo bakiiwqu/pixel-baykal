@@ -21,6 +21,17 @@
   <main class="admin">
     <h1>PixelBaykal · Moderasyon</h1>
     <p>Oyuncu bildirimlerini ve sohbet raporlarını buradan inceleyebilir, sohbet ihlallerinde susturma veya geçici ban uygulayabilirsin.</p>
+    <section style="margin:18px 0;padding:14px;border:1px solid var(--line);border-radius:14px;background:#f4faf7">
+      <h2 style="font-size:16px;color:#1c4248">Oyuncu işlemleri</h2>
+      <label style="display:block;margin:8px 0">Kullanıcı adı<input id="targetUser" placeholder="Oyuncu adı" style="display:block;width:100%;padding:10px;border:1px solid #cbded7;border-radius:9px"></label>
+      <label style="display:block;margin:8px 0">Süre (dakika)<input id="actionMinutes" type="number" min="1" max="43200" value="60" style="display:block;width:100%;padding:10px;border:1px solid #cbded7;border-radius:9px"></label>
+      <div class="report-actions"><button id="tempBan">Süreli ban</button><button id="muteUser">Sustur</button><button id="unmuteUser">Susturmayı kaldır</button><button id="resetCount" class="danger">Piksel sayısını sıfırla (Owner)</button></div>
+    </section>
+    <section style="margin:18px 0;padding:14px;border:1px solid var(--line);border-radius:14px;background:#f4faf7">
+      <h2 style="font-size:16px;color:#1c4248">RB · Bölgeyi sıfırla</h2><p>Haritadaki alanın sol üst ve sağ alt koordinatlarını gir. Yalnızca Admin ve Owner kullanabilir.</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input id="rbX1" type="number" placeholder="Sol üst X"><input id="rbY1" type="number" placeholder="Sol üst Y"><input id="rbX2" type="number" placeholder="Sağ alt X"><input id="rbY2" type="number" placeholder="Sağ alt Y"></div>
+      <button id="runRB" class="danger" style="margin-top:10px">Seçilen alanı beyaza sıfırla</button>
+    </section>
     <div id="status" role="status">Bildirimler yükleniyor…</div>
     <div id="reports"></div>
     <a class="back" href="/">← Dünya haritasına dön</a>
@@ -57,7 +68,12 @@ async function load() {
         const button = document.createElement('button'); button.textContent = label; if (danger) button.className = 'danger';
         button.addEventListener('click', async () => {
           button.disabled = true;
-          try { if(action==='mute'||action==='ban'){await request('/api/admin/chat-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({accountId:report.reportedAccountId,action})});await request(`/api/admin/reports/${encodeURIComponent(report.id)}/resolve`,{method:'POST'});}else await request(`/api/admin/reports/${encodeURIComponent(report.id)}/${action}`, { method: 'POST' }); await load(); }
+          try { if(action==='mute'||action==='ban'){await request('/api/admin/chat-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({accountId:report.reportedAccountId,action})});await request(`/api/admin/reports/${encodeURIComponent(report.id)}/resolve`,{method:'POST'});}else await request(`/api/admin/reports/${encodeURIComponent(report.id)}/${action}`, { method: 'POST' }); await 
+async function postAction(url, body) { return request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); }
+for (const [id,action] of [['tempBan','ban'],['muteUser','mute'],['unmuteUser','unmute']]) document.getElementById(id).addEventListener('click',async()=>{try{const username=document.getElementById('targetUser').value.trim();if(!username)throw Error('Kullanıcı adı gir.');const minutes=Number(document.getElementById('actionMinutes').value||60);await postAction('/api/admin/moderate',{username,action,minutes});statusNode.textContent='İşlem uygulandı.';}catch(e){statusNode.textContent=e.message;}});
+document.getElementById('resetCount').addEventListener('click',async()=>{try{const username=document.getElementById('targetUser').value.trim();if(!username)throw Error('Kullanıcı adı gir.');await postAction('/api/owner/reset-pixels',{username});statusNode.textContent='Piksel sayısı sıfırlandı.';}catch(e){statusNode.textContent=e.message;}});
+document.getElementById('runRB').addEventListener('click',async()=>{try{const coords=['rbX1','rbY1','rbX2','rbY2'].map(id=>Number(document.getElementById(id).value));if(coords.some(n=>!Number.isInteger(n)))throw Error('Dört koordinatı da gir.');if(!confirm('Seçilen alandaki pikseller silinsin mi?'))return;const data=await postAction('/api/admin/rb',{x1:coords[0],y1:coords[1],x2:coords[2],y2:coords[3]});statusNode.textContent=`RB tamamlandı. ${data.removed} piksel sıfırlandı.`;}catch(e){statusNode.textContent=e.message;}});
+load(); }
           catch (error) { statusNode.textContent = error.message; button.disabled = false; }
         });
         actions.append(button);
@@ -66,6 +82,11 @@ async function load() {
     });
   } catch (error) { statusNode.textContent = error.message; root.replaceChildren(); }
 }
+
+async function postAction(url, body) { return request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); }
+for (const [id,action] of [['tempBan','ban'],['muteUser','mute'],['unmuteUser','unmute']]) document.getElementById(id).addEventListener('click',async()=>{try{const username=document.getElementById('targetUser').value.trim();if(!username)throw Error('Kullanıcı adı gir.');const minutes=Number(document.getElementById('actionMinutes').value||60);await postAction('/api/admin/moderate',{username,action,minutes});statusNode.textContent='İşlem uygulandı.';}catch(e){statusNode.textContent=e.message;}});
+document.getElementById('resetCount').addEventListener('click',async()=>{try{const username=document.getElementById('targetUser').value.trim();if(!username)throw Error('Kullanıcı adı gir.');await postAction('/api/owner/reset-pixels',{username});statusNode.textContent='Piksel sayısı sıfırlandı.';}catch(e){statusNode.textContent=e.message;}});
+document.getElementById('runRB').addEventListener('click',async()=>{try{const coords=['rbX1','rbY1','rbX2','rbY2'].map(id=>Number(document.getElementById(id).value));if(coords.some(n=>!Number.isInteger(n)))throw Error('Dört koordinatı da gir.');if(!confirm('Seçilen alandaki pikseller silinsin mi?'))return;const data=await postAction('/api/admin/rb',{x1:coords[0],y1:coords[1],x2:coords[2],y2:coords[3]});statusNode.textContent=`RB tamamlandı. ${data.removed} piksel sıfırlandı.`;}catch(e){statusNode.textContent=e.message;}});
 load();
 </script>
 </body>

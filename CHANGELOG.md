@@ -1,6 +1,6 @@
-# PixelBaykal 7.17.10
+# PixelBaykal 7.17.11
 
-- Dünya görünümü için kullanılan boş `land-overview.png` dosyası gerçek kara geometrilerinden yeniden üretildi.
-- Uzaklaştırılmış görünümde harita karaları tekrar görünür.
-- Harita görseli ve Worker önbellek sürümleri 7.17.10 olarak güncellendi.
-- Önceki zoom ve piksel çizim iyileştirmeleri korundu.
+- Haritanın hiç çizilmemesine neden olan eksik arka plan önbelleği değişkenleri tanımlandı.
+- Dünya görünümündeki `land-overview.png` çizimi yeniden çalışır hâle getirildi.
+- Uygulama, stil ve harita görseli önbellek sürümleri 7.17.11 olarak güncellendi.
+- Neon veritabanı yapısı ve kayıtları değiştirilmedi.

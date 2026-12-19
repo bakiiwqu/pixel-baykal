@@ -240,7 +240,8 @@ function publicAccount(account) {
     banner: account.banner || null,
     bio: account.bio || '',
     nickname: account.nickname || account.username,
-    energy: isOwner(account) ? ENERGY_MAX : currentEnergy(account),
+    energy: (isOwner(account) || account.infiniteEnergy) ? ENERGY_MAX : currentEnergy(account),
+    infiniteEnergy: Boolean(account.infiniteEnergy),
     energyUpdatedAt: Number((account.energyGroupHash && energyPools[account.energyGroupHash]?.updatedAt) || account.energyUpdatedAt || Date.now()),
     role: isOwner(account) ? 'owner' : (['admin','moderator'].includes(account.role) ? account.role : 'player'),
     owner: isOwner(account), font: account.font || 'default', frame: canUseProfilePerks(account) ? (account.frame || 'none') : 'none', profileBackground: canUseProfilePerks(account) ? (account.profileBackground || 'mint') : 'mint', profileBackgroundImage: canUseProfilePerks(account) ? (account.profileBackgroundImage || null) : null,
@@ -465,7 +466,7 @@ app.get('/api/features', (req,res) => {
   const user = accountFromToken(String(req.headers.authorization||'').replace(/^Bearer /,''));
   const ownTemplates = user ? (templates[user.id] || []) : [];
   const ownClan = user ? Object.values(clans).find(c => c.members.includes(user.id)) || null : null;
-  return res.json({ ok:true, templates:ownTemplates.map(featurePublicTemplate), clans:Object.values(clans).map(c=>({id:c.id,name:c.name,description:c.description,owner:c.owner,members:c.members.length,memberIds:c.members,image:c.image||null,totalPixels:c.members.reduce((sum,id)=>sum+Number(accounts[id]?.pixelsPlaced||0),0)})), posts:posts.slice(-80).reverse().map(p=>({id:p.id,title:p.title,description:p.description,image:p.image,author:p.author,createdAt:p.createdAt})), clan:ownClan ? {id:ownClan.id,name:ownClan.name,description:ownClan.description,owner:ownClan.owner,members:ownClan.members} : null });
+  return res.json({ ok:true, templates:ownTemplates.map(featurePublicTemplate), clans:Object.values(clans).map(c=>({id:c.id,name:c.name,description:c.description,owner:c.owner,members:c.members.length,memberIds:c.members,image:c.image||null,totalPixels:c.members.reduce((sum,id)=>sum+Number(accounts[id]?.pixelsPlaced||0),0)})), posts:posts.slice(-80).reverse().map(p=>({id:p.id,title:p.title,description:p.description,image:p.image,author:p.author,createdAt:p.createdAt})), clan:ownClan ? {id:ownClan.id,name:ownClan.name,description:ownClan.description,image:ownClan.image||null,owner:ownClan.owner,members:ownClan.members,totalPixels:ownClan.members.reduce((sum,id)=>sum+Number(accounts[id]?.pixelsPlaced||0),0)} : null });
 });
 app.post('/api/templates', requireAccount, asyncRoute((req,res)=>withMutation(async()=>{
   const name=String(req.body?.name||'Şablon').trim().slice(0,32);
@@ -524,6 +525,17 @@ app.put('/api/clans/:id', requireAccount, asyncRoute((req,res)=>withMutation(asy
  if(image && (!/^data:image\/(png|jpeg|webp);base64,/.test(image)||image.length>700000))return res.status(400).json({ok:false,error:'Klan görseli geçersiz.'});
  const next={...clans,[clan.id]:{...clan,name,description,image:image||null}};await writeDocuments({'clans.json':next});clans=next;res.json({ok:true});
 })));
+app.delete('/api/admin/clans/:id', requireAccount, asyncRoute(async(req,res)=>withMutation(async()=>{
+  if(!isOwner(req.account)&&req.account.role!=='admin')return res.status(403).json({ok:false,error:'Klan silme yetkisi yalnızca Admin ve Owner hesabında.'});
+  if(!clans[req.params.id])return res.status(404).json({ok:false,error:'Klan bulunamadı.'});
+  const next={...clans};delete next[req.params.id];await writeDocuments({'clans.json':next});clans=next;res.json({ok:true});
+})));
+app.delete('/api/admin/posts/:id', requireAccount, asyncRoute(async(req,res)=>withMutation(async()=>{
+  if(!isOwner(req.account)&&req.account.role!=='admin')return res.status(403).json({ok:false,error:'Gönderi silme yetkisi yalnızca Admin ve Owner hesabında.'});
+  const next=posts.filter(p=>p.id!==req.params.id);if(next.length===posts.length)return res.status(404).json({ok:false,error:'Gönderi bulunamadı.'});
+  await writeDocuments({'posts.json':next});posts=next;res.json({ok:true});
+})));
+
 app.post('/api/clans/:id/join', requireAccount, asyncRoute((req,res)=>withMutation(async()=>{
   if(!isOwner(req.account) && Number(req.account.pixelsPlaced||0)<25000)return res.status(403).json({ok:false,error:'Klana katılmak için toplam 25.000 piksel yerleştirmiş olmalısın.'});
   if(Object.values(clans).some(c=>c.members.includes(req.account.id)))return res.status(409).json({ok:false,error:'Önce mevcut klanından ayrılmalısın.'});
@@ -566,6 +578,15 @@ app.post('/api/admin/moderate', requireAccount, asyncRoute(async(req,res)=>{
   if(action==='ban')for(const client of io.sockets.sockets.values())if(client.data.account?.id===target.id)client.disconnect(true);
   res.json({ok:true,muteUntil:target.muteUntil||0,banUntil:target.banUntil||0});
 }));
+app.post('/api/admin/infinite-energy', requireAccount, asyncRoute(async(req,res)=>{
+  if(!isOwner(req.account)&&req.account.role!=='admin')return res.status(403).json({ok:false,error:'Bu işlem yalnızca Admin ve Owner tarafından yapılabilir.'});
+  const target=Object.values(accounts).find(a=>a.usernameLower===String(req.body?.username||'').trim().toLowerCase());
+  if(!target||isOwner(target))return res.status(404).json({ok:false,error:'Oyuncu bulunamadı veya Owner hesabı korunuyor.'});
+  target.infiniteEnergy=Boolean(req.body?.enabled);accounts[target.id]=target;await writeDocuments({'accounts.json':accounts});
+  for(const client of io.sockets.sockets.values())if(client.data.account?.id===target.id){client.data.account=target;client.emit('energy:update',{energy:target.infiniteEnergy?ENERGY_MAX:currentEnergy(target),energyUpdatedAt:Date.now(),energyMax:ENERGY_MAX,energyCost:ENERGY_COST,energyRegen:ENERGY_REGEN_PER_SECOND,infinite:target.infiniteEnergy});}
+  res.json({ok:true,enabled:target.infiniteEnergy});
+}));
+
 app.post('/api/owner/reset-pixels', requireAccount, asyncRoute(async(req,res)=>{
   if(!isOwner(req.account))return res.status(403).json({ok:false,error:'Yalnızca Owner.'});
   const target=Object.values(accounts).find(a=>a.usernameLower===String(req.body?.username||'').toLowerCase());
@@ -682,7 +703,7 @@ function attachSocketAccount(socket) {
     onlineAccounts.set(account.id, socket.id);
     if (!account.energyGroupHash) { accounts[account.id]=account; writeDocuments({'accounts.json':accounts,'energy-pools.json':energyPools}).catch(error=>console.warn('[energy] group persist:',error.message)); }
     socket.emit('auth:ready', publicAccount(account));
-    socket.emit('energy:update',{energy:currentEnergy(account),energyUpdatedAt:Number((account.energyGroupHash&&energyPools[account.energyGroupHash]?.updatedAt)||Date.now()),energyMax:ENERGY_MAX,energyCost:ENERGY_COST,energyRegen:ENERGY_REGEN_PER_SECOND});
+    socket.emit('energy:update',{energy:(isOwner(account)||account.infiniteEnergy)?ENERGY_MAX:currentEnergy(account),energyUpdatedAt:Number((account.energyGroupHash&&energyPools[account.energyGroupHash]?.updatedAt)||Date.now()),energyMax:ENERGY_MAX,energyCost:ENERGY_COST,energyRegen:ENERGY_REGEN_PER_SECOND,infinite:Boolean(account.infiniteEnergy)});
   }
 }
 
@@ -744,21 +765,22 @@ io.on('connection', socket => {
       const color = String(payload && payload.color || '').toLowerCase();
       if (x === null || y === null || !/^#[0-9a-f]{6}$/.test(color)) return reject('invalid', 'Geçersiz piksel.');
       const requested = Number(payload?.brushSize || 1);
-      const allowed = isOwner(account) ? [1,3,5] : (Number(account.pixelsPlaced || 0) >= 50000 ? [1,3,5] : Number(account.pixelsPlaced || 0) >= 10000 ? [1,3] : [1]);
+      const allowed = (isOwner(account) || account.role === 'admin') ? [1,3,5] : (Number(account.pixelsPlaced || 0) >= 50000 ? [1,3,5] : Number(account.pixelsPlaced || 0) >= 10000 ? [1,3] : [1]);
       const brushSize = allowed.includes(requested) ? requested : 1;
       const half = Math.floor(brushSize / 2);
       const cells = [];
       for (let dy=-half; dy<=half; dy++) for (let dx=-half; dx<=half; dx++) {
         const px=x+dx, py=y+dy;
-        if (px>=0 && py>=0 && px<WORLD_SIZE && py<WORLD_SIZE && isLandWorld(px,py,WORLD_SIZE)) cells.push({x:px,y:py});
+        if (px>=0 && py>=0 && px<WORLD_SIZE && py<WORLD_SIZE) cells.push({x:px,y:py});
       }
-      if (!cells.length) return reject('water', 'Burası su alanı. Yalnızca karaya piksel koyabilirsin.');
+      if (!cells.length) return reject('bounds', 'Harita sınırlarının dışına çıkıldı.');
       const groupKey = account.energyGroupHash || bindEnergyGroup(account, socket.handshake.address);
       const pool = energyPools[groupKey] || (energyPools[groupKey]={energy:ENERGY_MAX,updatedAt:now});
-      const energyBefore = isOwner(account) ? ENERGY_MAX : currentEnergy(account, now);
-      const cost = isOwner(account) ? 0 : cells.length * ENERGY_COST;
+      const hasInfiniteEnergy = isOwner(account) || Boolean(account.infiniteEnergy);
+      const energyBefore = hasInfiniteEnergy ? ENERGY_MAX : currentEnergy(account, now);
+      const cost = hasInfiniteEnergy ? 0 : cells.length * ENERGY_COST;
       if (energyBefore < cost) return reject('energy', `Bu fırça için ${cost} enerji gerekiyor.`, { energy:energyBefore });
-      pool.energy = isOwner(account) ? ENERGY_MAX : Math.max(0, energyBefore-cost);
+      pool.energy = hasInfiniteEnergy ? ENERGY_MAX : Math.max(0, energyBefore-cost);
       pool.updatedAt = now;
       const statName = account.nickname || account.username;
       let addedPixels = 0;
@@ -786,7 +808,7 @@ io.on('connection', socket => {
       io.emit('pixels:placed', created.map(pixel => ({ x:pixel.x, y:pixel.y, color:pixel.color, by:pixel.by, accountId:pixel.accountId || null })));
       socket.emit('pixel:accepted', {
         requestId,
-        energy:isOwner(account)?ENERGY_MAX:pool.energy,
+        energy:hasInfiniteEnergy?ENERGY_MAX:pool.energy,
         energyUpdatedAt:pool.updatedAt,
         placed:cells.length,
         brushSize,

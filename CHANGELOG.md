@@ -1,10 +1,9 @@
-# PixelBaykal 7.15
+# PixelBaykal 7.17.1
 
-- Kara haritası beyaz zeminde kalırken beyaz pikseller ince bir kenarlıkla ayırt edilir.
-- Uzaklaştırmada piksellerin ekranda yapay şekilde büyümesine neden olan ölçek kaldırıldı; düşük yakınlaştırmada da gerçek dünya boyutuyla çizilir.
-- Yılbaşı teması varsayılan görünümden kaldırıldı.
-- İstatistikler sekmesi günlük piksel sıralamasını gösterir.
-- Liderler paneli ve alt menü kısayolu kaldırıldı.
-- Gönderiler artık galeriden fotoğraf yüklemek yerine kullanıcının kendi şablonlarından seçerek oluşturulur.
-- Moderasyon için süreli ban/susturma, Owner piksel sayısı sıfırlama ve Admin/Owner alan RB sunucu uç noktaları eklendi.
-- Klan verilerine görsel ve toplam üye pikseli alanları eklendi.
+- Admin Panel ana haritada fırça boyutlarının üstüne taşındı.
+- Klan profil fotoğrafı ve açıklaması sonradan düzenlenebilir hâle getirildi.
+- Klan ekranında mevcut klan görseli ve toplam piksel bilgisi gösteriliyor.
+- Menü verileri kısa süreli önbellekle daha hızlı açılıyor; değişikliklerden sonra yenileniyor.
+- Harita, deniz piksellerini de kabul ediyor ve kıyı çizgilerindeki yarı saydam boşluklar beyaza tamamlanıyor.
+- Piksel kenar çizgileri varsayılan kapalı; Ayarlar'dan açılabiliyor.
+- Admin fırça, sonsuz enerji, klan/gönderi moderasyonu ve günlük sıralama düzeltmeleri eklendi.

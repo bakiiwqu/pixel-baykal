@@ -36,6 +36,7 @@ let energy = 500;
 let energyUpdatedAt = Date.now();
 let pencilMode = false;
 let brushSize = 1;
+let landOnlyPaint = localStorage.getItem('pixel-land-only') === 'on';
 let featureData={templates:[],clans:[],posts:[],clan:null};
 let featureDataLoadedAt=0;
 let activeTemplate=null, templateImage=null, templateMode=false;
@@ -368,6 +369,7 @@ function placeAt(screenX, screenY) {
     for (let dx = -half; dx <= half; dx++) {
       const x = point.x + dx, y = point.y + dy;
       if (x < 0 || y < 0 || x >= WORLD_SIZE || y >= WORLD_SIZE) continue;
+      if (landOnlyPaint && !isLandWorld(x, y, WORLD_SIZE)) continue;
       const key = `${x},${y}`;
       const previous = pixels.get(key) || null;
       previousPixels[key] = previous;
@@ -378,6 +380,7 @@ function placeAt(screenX, screenY) {
       keys.push(key);
     }
   }
+  if (!keys.length) { toast(landOnlyPaint ? 'Fırçanın altında boyanabilir kara yok.' : 'Boyanabilir alan bulunamadı.'); return; }
   pendingPaints.set(requestId, { keys, previousPixels, count: keys.length, newPixels });
   if (account && keys.length) {
     account.pixelsPlaced = Number(account.pixelsPlaced || 0) + keys.length;
@@ -389,7 +392,7 @@ function placeAt(screenX, screenY) {
   const worldCount = document.getElementById('pixelCount');
   if (worldCount && newPixels) worldCount.textContent = (Number(worldCount.textContent.replace(/\./g,'')) + newPixels).toLocaleString('tr-TR');
   draw();
-  socket.emit('pixel:place', { x: point.x, y: point.y, color, brushSize, requestId });
+  socket.emit('pixel:place', { x: point.x, y: point.y, color, brushSize, landOnly: landOnlyPaint, requestId });
 }
 
 function updateEnergyUI() {
@@ -857,6 +860,8 @@ document.getElementById('pencilToggle').addEventListener('touchstart',()=>{windo
 document.querySelectorAll('[data-paint-mode]').forEach(btn=>btn.addEventListener('click',()=>{if(btn.dataset.paintMode==='template'&&!activeTemplate){toast('Önce profil menüsünden bir şablon seç.');return;}templateMode=btn.dataset.paintMode==='template';document.getElementById('paintModeMenu').hidden=true;toast(templateMode?'Şablon modu seçildi':'Normal kalem seçildi');draw();}));
 function updateBrushOptions(){const count=Number(account?.pixelsPlaced||0);document.querySelectorAll('[data-brush]').forEach(btn=>{const size=Number(btn.dataset.brush);const unlocked=Boolean(account?.owner||account?.role==='admin')||size===1||(size===3&&count>=10000)||(size===5&&count>=50000);btn.disabled=false;btn.classList.toggle('locked',!unlocked);btn.classList.toggle('selected',size===brushSize);btn.title=unlocked?`${size}×${size}`:`${size===3?'10.000':'50.000'} piksel yerleştirmen gerekiyor`;});if(!account?.owner&&account?.role!=='admin'&&(![1,3,5].includes(brushSize)||(brushSize===3&&count<10000)||(brushSize===5&&count<50000)))brushSize=1;}
 const brushPicker=document.getElementById('brushPicker');
+const landOnlyToggle=document.getElementById('landOnlyToggle');
+if(landOnlyToggle){landOnlyToggle.checked=landOnlyPaint;landOnlyToggle.addEventListener('change',()=>{landOnlyPaint=landOnlyToggle.checked;localStorage.setItem('pixel-land-only',landOnlyPaint?'on':'off');toast(landOnlyPaint?'Yalnızca kara boyama açık':'Normal boyama açık');});}
 const brushToggle=document.getElementById('brushToggle');
 brushToggle?.addEventListener('click',()=>{const open=brushPicker.hidden;brushPicker.hidden=!open;brushToggle.setAttribute('aria-expanded',String(open));brushToggle.setAttribute('aria-label',open?'Fırça boyutlarını kapat':'Fırça boyutlarını aç');brushToggle.classList.toggle('active',open);});
 document.querySelectorAll('[data-brush]').forEach(btn=>btn.addEventListener('click',()=>{const size=Number(btn.dataset.brush),count=Number(account?.pixelsPlaced||0);if(!account?.owner&&account?.role!=='admin'&&((size===3&&count<10000)||(size===5&&count<50000))){toast(`${size===3?'3×3 için 10.000':'5×5 için 50.000'} piksel yerleştirmen gerekiyor.`);return;}brushSize=size;updateBrushOptions();brushPicker.hidden=true;brushToggle?.setAttribute('aria-expanded','false');brushToggle?.classList.remove('active');brushToggle?.setAttribute('aria-label','Fırça boyutlarını aç');}));

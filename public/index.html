@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#10243f">
   <meta name="description" content="PixelBaykal: Gerçek dünya haritasını herkesle birlikte piksellerle boya.">
   <title>PixelBaykal | Dünya senin tuvalin</title>
-  <link rel="icon" type="image/png" sizes="512x512" href="/favicon.png?v=7.17.4">
-  <link rel="apple-touch-icon" href="/favicon.png?v=7.17.4">
-  <link rel="stylesheet" href="/style.css?v=7.17.4">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon.png?v=7.17.5">
+  <link rel="apple-touch-icon" href="/favicon.png?v=7.17.5">
+  <link rel="stylesheet" href="/style.css?v=7.17.5">
 </head>
 <body>
   <header class="topbar">
@@ -65,6 +65,7 @@
         <button data-brush="1" class="selected">1×1</button>
         <button data-brush="3" title="10.000 piksel yerleştir">3×3</button>
         <button data-brush="5" title="50.000 piksel yerleştir">5×5</button>
+        <label class="land-only-option"><input id="landOnlyToggle" type="checkbox"><span>Yalnızca karayı boya</span></label>
       </div>
       <button id="brushToggle" class="brush-toggle" type="button" aria-label="Fırça boyutlarını aç" aria-expanded="false" aria-controls="brushPicker" title="Fırça boyutu">▦</button>
     </div>
@@ -114,6 +115,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/socket.io/socket.io.js"></script>
   <script src="/land-data.js?v=6.8.0"></script>
-  <script src="/app.js?v=7.17.4"></script>
+  <script src="/app.js?v=7.17.5"></script>
 </body>
 </html>

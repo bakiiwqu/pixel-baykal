@@ -1,6 +1,6 @@
-# PixelBaykal 7.17.7
+# PixelBaykal 7.17.8
 
-- Harita pikselleri 256x256 dolu parça bitmap önbelleğiyle çizilir; zoom ve kaydırmada her piksel için tekrar ayrı çizim komutu üretilmez.
-- Piksel ekleme/silme işlemi yalnızca ilgili parçanın önbelleğini geçersiz kılar.
-- Mobil canvas çözünürlük çarpanı 1.5 ile sınırlandırılarak yakınlaştırma sırasında GPU/CPU çizim yükü azaltılır.
-- Kara haritası karo önbelleğinin kapasitesi artırıldı.
+- 7.17.7’de zoom sırasında ağırlaşmaya neden olan piksel-parçası bitmap önbelleği kaldırıldı.
+- Daha önceki doğrudan görünür piksel çizimine geri dönüldü.
+- Mobil canvas çözünürlük ölçeği 1.25 ile sınırlandırılarak zoom çizim yükü azaltıldı.
+- Önceki beyaz piksel ve harita düzeltmeleri korundu.

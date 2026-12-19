@@ -216,6 +216,19 @@ function drawFrame() {
           if (item.maxX < tileMinX || item.minX > tileMaxX || item.maxY < tileMinY || item.minY > tileMaxY) continue;
           tileCtx.fill(item.path);
         }
+        // Canvas antialiasing leaves partially transparent white coastline pixels.
+        // Make every covered land-edge pixel fully opaque white while keeping sea transparent.
+        const tilePixels = tileCtx.getImageData(0, 0, LAND_TILE_CELLS, LAND_TILE_CELLS);
+        const tileData = tilePixels.data;
+        for (let i = 0; i < tileData.length; i += 4) {
+          if (tileData[i + 3] > 0) {
+            tileData[i] = 255;
+            tileData[i + 1] = 255;
+            tileData[i + 2] = 255;
+            tileData[i + 3] = 255;
+          }
+        }
+        tileCtx.putImageData(tilePixels, 0, 0);
         tile = tileCanvas;
         landTileCache.set(key, tile);
         if (landTileCache.size > LAND_TILE_CACHE_LIMIT) {
@@ -418,18 +431,26 @@ function ensureRBControls() {
   if (panel) return;
   panel = document.createElement('div');
   panel.id = 'rbMapControls';
-  panel.style.cssText = 'position:fixed;z-index:120;top:76px;left:50%;transform:translateX(-50%);display:flex;gap:7px;align-items:center;padding:9px 11px;border:1px solid #f4c6c2;border-radius:13px;background:rgba(255,250,249,.97);box-shadow:0 5px 22px rgba(60,35,35,.18);font:700 11px system-ui;color:#713b38;max-width:calc(100vw - 20px)';
+  panel.hidden = true;
+  panel.style.cssText = 'position:fixed;z-index:120;top:76px;left:50%;transform:translateX(-50%);display:flex;gap:7px;align-items:center;flex-wrap:wrap;padding:9px 11px;border:1px solid #f4c6c2;border-radius:13px;background:rgba(255,250,249,1);box-shadow:0 5px 22px rgba(60,35,35,.18);font:700 11px system-ui;color:#713b38;max-width:calc(100vw - 20px)';
   const toggle = document.createElement('button'); toggle.id='rbToggle'; toggle.textContent='RB alanı seç';
   toggle.style.cssText='border:0;border-radius:9px;padding:9px 12px;background:#b94f49;color:white;font-weight:800';
   const apply = document.createElement('button'); apply.id='rbApply'; apply.textContent='RB uygula'; apply.hidden=true;
   apply.style.cssText='border:0;border-radius:9px;padding:9px 12px;background:#7d302c;color:white;font-weight:800';
   const cancel = document.createElement('button'); cancel.id='rbCancel'; cancel.textContent='İptal'; cancel.hidden=true;
   cancel.style.cssText='border:0;border-radius:9px;padding:9px 12px;background:#e9eeee;color:#42585a;font-weight:800';
-  const hint = document.createElement('span'); hint.id='rbHint'; hint.textContent='Yalnızca Admin / Owner';
-  panel.append(toggle,apply,cancel,hint); document.body.append(panel);
-  toggle.addEventListener('click',()=>{rbMode=!rbMode;rbSelection=null;toggle.textContent=rbMode?'RB seçiminden çık':'RB alanı seç';apply.hidden=true;cancel.hidden=!rbMode;hint.textContent=rbMode?'Haritada parmağınla sürükleyerek dikdörtgen çiz.':'Yalnızca Admin / Owner';canvas.style.cursor=rbMode?'crosshair':'grab';draw();});
-  cancel.addEventListener('click',()=>{rbMode=false;rbSelection=null;toggle.textContent='RB alanı seç';apply.hidden=true;cancel.hidden=true;hint.textContent='Yalnızca Admin / Owner';canvas.style.cursor='grab';draw();});
-  if(new URLSearchParams(location.search).get('rb')==='1'){history.replaceState({},'',location.pathname+location.hash);toggle.click();}
+  const close = document.createElement('button'); close.id='rbClose'; close.textContent='×'; close.title='RB panelini kapat'; close.setAttribute('aria-label','RB panelini kapat');
+  close.style.cssText='border:0;border-radius:9px;width:34px;height:34px;background:#26383d;color:white;font-size:22px;font-weight:800;line-height:1';
+  const hint = document.createElement('span'); hint.id='rbHint'; hint.textContent='Haritada alanı çizerek seç.';
+  panel.append(toggle,apply,cancel,hint,close); document.body.append(panel);
+  toggle.addEventListener('click',()=>{rbMode=!rbMode;rbSelection=null;toggle.textContent=rbMode?'RB seçiminden çık':'RB alanı seç';apply.hidden=true;cancel.hidden=!rbMode;hint.textContent=rbMode?'Haritada parmağınla sürükleyerek dikdörtgen çiz.':'Haritada alanı çizerek seç.';canvas.style.cursor=rbMode?'crosshair':'grab';draw();});
+  const stopRB=()=>{rbMode=false;rbSelection=null;panel.hidden=true;toggle.textContent='RB alanı seç';apply.hidden=true;cancel.hidden=true;hint.textContent='Haritada alanı çizerek seç.';canvas.style.cursor='grab';draw();};
+  cancel.addEventListener('click',()=>{rbMode=false;rbSelection=null;toggle.textContent='RB alanı seç';apply.hidden=true;cancel.hidden=true;hint.textContent='Haritada alanı çizerek seç.';canvas.style.cursor='grab';draw();});
+  close.addEventListener('click',stopRB);
+  if(new URLSearchParams(location.search).get('rb')==='1'){
+    history.replaceState({},'',location.pathname+location.hash);
+    panel.hidden=false;
+  }
   apply.addEventListener('click',async()=>{
     if(!rbSelection||rbSubmitting)return;
     const a=rbSelection; const minX=Math.min(a.x1,a.x2),maxX=Math.max(a.x1,a.x2),minY=Math.min(a.y1,a.y2),maxY=Math.max(a.y1,a.y2);
@@ -441,12 +462,11 @@ function ensureRBControls() {
       const response=await fetch('/api/admin/rb',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${savedToken}`},body:JSON.stringify({x1:minX,y1:minY,x2:maxX,y2:maxY})});
       const data=await response.json();if(!response.ok)throw new Error(data.error||'RB uygulanamadı.');
       toast(`RB tamamlandı. ${Number(data.removed||0).toLocaleString('tr-TR')} piksel sıfırlandı.`);
-      rbMode=false;rbSelection=null;toggle.textContent='RB alanı seç';apply.hidden=true;cancel.hidden=true;hint.textContent='Yalnızca Admin / Owner';canvas.style.cursor='grab';
+      stopRB();
     }catch(error){toast(error.message);hint.textContent='Tekrar deneyebilirsin.';}
     finally{rbSubmitting=false;apply.disabled=false;draw();}
   });
 }
-
 function setAccount(nextAccount) {
   account = nextAccount || null;
   ensureRBControls();

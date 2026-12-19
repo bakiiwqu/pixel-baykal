@@ -6,8 +6,6 @@ const socket = io({ auth: { token: savedToken }, reconnection: true, reconnectio
 const canvas = document.getElementById('world');
 const ctx = canvas.getContext('2d', { alpha: false });
 const WORLD_SIZE = 65536;
-const LAND = window.PIXELBAYKAL_LAND || [];
-const LAKES = window.PIXELBAYKAL_LAKES || [];
 const isLandWorld = window.PIXELBAYKAL_IS_LAND;
 const COLORS = [
   '#FFFFFF','#E4E4E4','#888888','#222222','#FFA7D1','#E50000',
@@ -73,29 +71,70 @@ function mapY(latitude) {
   return WORLD_SIZE * 0.25 + (WORLD_SIZE * 0.5) * (85 - latitude) / 170;
 }
 
-function makeWorldPath(polygon) {
-  const ring = polygon[4];
-  const path = new Path2D();
-  let minX = WORLD_SIZE, minY = WORLD_SIZE, maxX = 0, maxY = 0;
-  ring.forEach(([longitude, latitude], index) => {
-    const x = (longitude + 180) / 360 * WORLD_SIZE;
-    const y = mapY(latitude);
-    if (index === 0) path.moveTo(x, y); else path.lineTo(x, y);
-    minX = Math.min(minX, x); minY = Math.min(minY, y);
-    maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
-  });
-  path.closePath();
-  return { path, minX, minY, maxX, maxY };
-}
-const landPaths = LAND.map(makeWorldPath);
-const lakePaths = LAKES.map(makeWorldPath);
-// Cached 256x256 land tiles. Reuse them while panning instead of rasterizing
-// every coastline and scanning every cell on every animation frame.
+// High-detail coast tiles are rendered off the UI thread. This prevents
+// Path2D rasterization from blocking pinch-zoom and pan gestures on phones.
 const landTileCache = new Map();
-let cachedBackground = null;
-let cachedBackgroundKey = '';
+const pendingLandTiles = new Set();
 const LAND_TILE_CELLS = 256;
 const LAND_TILE_CACHE_LIMIT = 40;
+const LAND_OVERVIEW_ZOOM = 0.05;
+const LAND_OVERVIEW_IMAGE = new Image();
+LAND_OVERVIEW_IMAGE.decoding = 'async';
+LAND_OVERVIEW_IMAGE.src = '/land-overview.png?v=7.17.9';
+LAND_OVERVIEW_IMAGE.addEventListener('load', () => draw());
+let landTileRequestTimer = null;
+let queuedLandTiles = new Map();
+let landTileWorker = null;
+try {
+  if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
+    landTileWorker = new Worker('/land-worker.js?v=7.17.9');
+    landTileWorker.onmessage = event => {
+      const message = event.data || {};
+      if (message.key) pendingLandTiles.delete(message.key);
+      if (message.type === 'tile-error') {
+        landTileWorker?.terminate();
+        landTileWorker = null;
+        pendingLandTiles.clear();
+        return;
+      }
+      if (message.type !== 'tile' || !message.bitmap) return;
+      const previous = landTileCache.get(message.key);
+      if (previous && typeof previous.close === 'function') previous.close();
+      landTileCache.delete(message.key);
+      landTileCache.set(message.key, message.bitmap);
+      while (landTileCache.size > LAND_TILE_CACHE_LIMIT) {
+        const oldestKey = landTileCache.keys().next().value;
+        const oldest = landTileCache.get(oldestKey);
+        if (oldest && typeof oldest.close === 'function') oldest.close();
+        landTileCache.delete(oldestKey);
+      }
+      draw();
+    };
+    landTileWorker.onerror = () => {
+      landTileWorker.terminate();
+      landTileWorker = null;
+      pendingLandTiles.clear();
+    };
+  }
+} catch (_) {
+  landTileWorker = null;
+}
+
+function scheduleLandTileRequests(missingTiles) {
+  clearTimeout(landTileRequestTimer);
+  queuedLandTiles = new Map(missingTiles.map(tile => [tile.key, tile]));
+  if (!landTileWorker || !queuedLandTiles.size) return;
+  landTileRequestTimer = setTimeout(() => {
+    if (!landTileWorker) return;
+    const batch = [...queuedLandTiles.values()];
+    queuedLandTiles.clear();
+    for (const tile of batch) {
+      if (landTileCache.has(tile.key) || pendingLandTiles.has(tile.key)) continue;
+      pendingLandTiles.add(tile.key);
+      landTileWorker.postMessage(tile);
+    }
+  }, 90);
+}
 
 function resize() {
   const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
@@ -171,117 +210,93 @@ function drawFrame() {
   ctx.fillStyle = cachedBackground;
   ctx.fillRect(0, 0, width, height);
 
-  const bounds = visibleBounds();
-  // Stable world-anchored pixel grid. Each 256x256 tile is rasterized once
-  // per zoom level and then reused from cache while the user pans around.
-  const cellWorld = camera.zoom >= 1 ? 1 : Math.pow(2, Math.max(0, Math.floor(Math.log2(1 / camera.zoom))));
-  const cellScreen = cellWorld * camera.zoom;
   const leftWorld = camera.x - width / (2 * camera.zoom);
   const topWorld = camera.y - height / (2 * camera.zoom);
   const rightWorld = camera.x + width / (2 * camera.zoom);
   const bottomWorld = camera.y + height / (2 * camera.zoom);
-  const tileWorldSize = LAND_TILE_CELLS * cellWorld;
-  const themeCacheKey = 'standard';
-  const minTileX = Math.max(0, Math.floor(leftWorld / tileWorldSize));
-  const minTileY = Math.max(0, Math.floor(topWorld / tileWorldSize));
-  const maxTileX = Math.min(Math.ceil(WORLD_SIZE / tileWorldSize) - 1, Math.floor(rightWorld / tileWorldSize));
-  const maxTileY = Math.min(Math.ceil(WORLD_SIZE / tileWorldSize) - 1, Math.floor(bottomWorld / tileWorldSize));
-  ctx.fillStyle = '#ffffff';
-  ctx.imageSmoothingEnabled = false;
+  const overviewX = width / 2 - camera.x * camera.zoom;
+  const overviewY = height / 2 - camera.y * camera.zoom;
+  const overviewSize = WORLD_SIZE * camera.zoom;
+  const canUseOverview = LAND_OVERVIEW_IMAGE.complete && LAND_OVERVIEW_IMAGE.naturalWidth > 0;
 
-  for (let ty = minTileY; ty <= maxTileY; ty++) {
-    for (let tx = minTileX; tx <= maxTileX; tx++) {
-      const key = `${themeCacheKey}:${cellWorld}:${tx}:${ty}`;
-      let tile = landTileCache.get(key);
-      if (!tile) {
-        const tileCanvas = document.createElement('canvas');
-        tileCanvas.width = LAND_TILE_CELLS;
-        tileCanvas.height = LAND_TILE_CELLS;
-        const tileCtx = tileCanvas.getContext('2d');
-        const tileMinX = tx * tileWorldSize;
-        const tileMinY = ty * tileWorldSize;
-        const tileMaxX = tileMinX + tileWorldSize;
-        const tileMaxY = tileMinY + tileWorldSize;
-        tileCtx.setTransform(1 / cellWorld, 0, 0, 1 / cellWorld, -tileMinX / cellWorld, -tileMinY / cellWorld);
-        tileCtx.fillStyle = '#ffffff';
-        for (const item of landPaths) {
-          if (item.maxX < tileMinX || item.minX > tileMaxX || item.maxY < tileMinY || item.minY > tileMaxY) continue;
-          tileCtx.fill(item.path);
-          tileCtx.strokeStyle = '#ffffff';
-          tileCtx.lineWidth = Math.max(1, cellWorld * 1.8);
-          tileCtx.lineJoin = 'round';
-          tileCtx.stroke(item.path);
-        }
-        tileCtx.globalCompositeOperation = 'destination-out';
-        for (const item of lakePaths) {
-          if (item.maxX < tileMinX || item.minX > tileMaxX || item.maxY < tileMinY || item.minY > tileMaxY) continue;
-          tileCtx.fill(item.path);
-        }
-        // Canvas antialiasing leaves partially transparent white coastline pixels.
-        // Make every covered land-edge pixel fully opaque white while keeping sea transparent.
-        const tilePixels = tileCtx.getImageData(0, 0, LAND_TILE_CELLS, LAND_TILE_CELLS);
-        const tileData = tilePixels.data;
-        for (let i = 0; i < tileData.length; i += 4) {
-          if (tileData[i + 3] > 0) {
-            tileData[i] = 255;
-            tileData[i + 1] = 255;
-            tileData[i + 2] = 255;
-            tileData[i + 3] = 255;
-          }
-        }
-        tileCtx.putImageData(tilePixels, 0, 0);
-        tile = tileCanvas;
-        landTileCache.set(key, tile);
-        if (landTileCache.size > LAND_TILE_CACHE_LIMIT) {
-          const oldestKey = landTileCache.keys().next().value;
-          const oldest = landTileCache.get(oldestKey);
-          if (oldest) { oldest.width = 1; oldest.height = 1; }
-          landTileCache.delete(oldestKey);
-        }
-      } else {
-        // Refresh insertion order for a small LRU cache.
-        landTileCache.delete(key);
-        landTileCache.set(key, tile);
-      }
-      const tileScreenX = (tx * tileWorldSize - camera.x) * camera.zoom + width / 2;
-      const tileScreenY = (ty * tileWorldSize - camera.y) * camera.zoom + height / 2;
-      const tileScreenSize = LAND_TILE_CELLS * cellScreen;
-      ctx.drawImage(tile, tileScreenX, tileScreenY, tileScreenSize, tileScreenSize);
+  if (camera.zoom < LAND_OVERVIEW_ZOOM) {
+    // At world scale a compact pre-rasterized map avoids thousands of vector
+    // path operations; its pixels remain opaque on land and transparent at sea.
+    if (canUseOverview) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(LAND_OVERVIEW_IMAGE, overviewX, overviewY, overviewSize, overviewSize);
     }
+  } else {
+    const cellWorld = camera.zoom >= 1 ? 1 : Math.pow(2, Math.max(0, Math.floor(Math.log2(1 / camera.zoom))));
+    const cellScreen = cellWorld * camera.zoom;
+    const tileWorldSize = LAND_TILE_CELLS * cellWorld;
+    const minTileX = Math.max(0, Math.floor(leftWorld / tileWorldSize));
+    const minTileY = Math.max(0, Math.floor(topWorld / tileWorldSize));
+    const maxTileX = Math.min(Math.ceil(WORLD_SIZE / tileWorldSize) - 1, Math.floor(rightWorld / tileWorldSize));
+    const maxTileY = Math.min(Math.ceil(WORLD_SIZE / tileWorldSize) - 1, Math.floor(bottomWorld / tileWorldSize));
+    const missingTiles = [];
+    ctx.imageSmoothingEnabled = false;
+
+    for (let ty = minTileY; ty <= maxTileY; ty++) {
+      for (let tx = minTileX; tx <= maxTileX; tx++) {
+        const key = `standard:${cellWorld}:${tx}:${ty}`;
+        const tileScreenX = (tx * tileWorldSize - camera.x) * camera.zoom + width / 2;
+        const tileScreenY = (ty * tileWorldSize - camera.y) * camera.zoom + height / 2;
+        const tileScreenSize = LAND_TILE_CELLS * cellScreen;
+        const tile = landTileCache.get(key);
+        if (tile) {
+          landTileCache.delete(key);
+          landTileCache.set(key, tile);
+          ctx.drawImage(tile, tileScreenX, tileScreenY, tileScreenSize, tileScreenSize);
+        } else {
+          // Show the small overview raster only inside missing tiles while the
+          // worker prepares sharp, zoom-level coastline tiles asynchronously.
+          if (canUseOverview) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(tileScreenX, tileScreenY, tileScreenSize, tileScreenSize);
+            ctx.clip();
+            ctx.drawImage(LAND_OVERVIEW_IMAGE, overviewX, overviewY, overviewSize, overviewSize);
+            ctx.restore();
+          }
+          missingTiles.push({ type: 'tile', key, tx, ty, cellWorld, tileCells: LAND_TILE_CELLS });
+        }
+      }
+    }
+    scheduleLandTileRequests(missingTiles);
   }
 
   // Pixels use world coordinates, so only this layer receives the camera transform.
+  // Draw only cells intersecting the actual viewport, not the 120px prefetch margin.
   ctx.save();
   ctx.translate(width / 2 - camera.x * camera.zoom, height / 2 - camera.y * camera.zoom);
   ctx.scale(camera.zoom, camera.zoom);
-  const pixelSize = 1;
-  // At world overview zoom, individual pixels are sub-pixel details.
-  // Avoid thousands of invisible fillRect calls on mobile devices.
-  {
-    const minCX = Math.floor(bounds.minX / PIXEL_CHUNK_SIZE);
-    const maxCX = Math.floor(bounds.maxX / PIXEL_CHUNK_SIZE);
-    const minCY = Math.floor(bounds.minY / PIXEL_CHUNK_SIZE);
-    const maxCY = Math.floor(bounds.maxY / PIXEL_CHUNK_SIZE);
+  if (camera.zoom >= 0.18) {
+    const pixelMinX = Math.max(0, Math.floor(leftWorld) - 1);
+    const pixelMinY = Math.max(0, Math.floor(topWorld) - 1);
+    const pixelMaxX = Math.min(WORLD_SIZE - 1, Math.ceil(rightWorld) + 1);
+    const pixelMaxY = Math.min(WORLD_SIZE - 1, Math.ceil(bottomWorld) + 1);
+    const minCX = Math.floor(pixelMinX / PIXEL_CHUNK_SIZE);
+    const maxCX = Math.floor(pixelMaxX / PIXEL_CHUNK_SIZE);
+    const minCY = Math.floor(pixelMinY / PIXEL_CHUNK_SIZE);
+    const maxCY = Math.floor(pixelMaxY / PIXEL_CHUNK_SIZE);
+    const showPixelGridOutline = camera.zoom >= 0.5 && localStorage.getItem('pixel-grid-outline') === 'on';
 
-    // Iterate populated chunks only. Scanning every possible chunk coordinate
-    // caused tens of thousands of Map lookups on every animation frame.
-    for (const [chunkId, bucket] of pixelChunks) {
-      const separator = chunkId.indexOf(':');
-      const cx = Number(chunkId.slice(0, separator));
-      const cy = Number(chunkId.slice(separator + 1));
-      if (cx < minCX || cx > maxCX || cy < minCY || cy > maxCY) continue;
-
-      for (const pixel of bucket.values()) {
-        if (pixel.x < bounds.minX || pixel.x > bounds.maxX || pixel.y < bounds.minY || pixel.y > bounds.maxY) continue;
-        ctx.fillStyle = pixel.color;
-        // A placed pixel is exactly one world cell. Never add a fixed-screen
-        // outline to white pixels: at low zoom that outline made tiny pixels
-        // look oversized and gave white pixels a permanent border.
-        ctx.fillRect(pixel.x, pixel.y, pixelSize, pixelSize);
-        if (localStorage.getItem('pixel-grid-outline') === 'on' && camera.zoom >= 0.5) {
-          ctx.strokeStyle = 'rgba(55,75,80,.28)';
-          ctx.lineWidth = Math.min(0.12, 0.35 / camera.zoom);
-          ctx.strokeRect(pixel.x, pixel.y, 1, 1);
+    // Look up only chunk coordinates under the current viewport. The old code
+    // iterated every chunk ever downloaded, so panning made later zooms slower.
+    for (let cy = minCY; cy <= maxCY; cy++) {
+      for (let cx = minCX; cx <= maxCX; cx++) {
+        const bucket = pixelChunks.get(`${cx}:${cy}`);
+        if (!bucket) continue;
+        for (const pixel of bucket.values()) {
+          if (pixel.x < pixelMinX || pixel.x > pixelMaxX || pixel.y < pixelMinY || pixel.y > pixelMaxY) continue;
+          ctx.fillStyle = pixel.color;
+          ctx.fillRect(pixel.x, pixel.y, 1, 1);
+          if (showPixelGridOutline) {
+            ctx.strokeStyle = 'rgba(55,75,80,.28)';
+            ctx.lineWidth = Math.min(0.12, 0.35 / camera.zoom);
+            ctx.strokeRect(pixel.x, pixel.y, 1, 1);
+          }
         }
       }
     }
@@ -301,18 +316,39 @@ function drawFrame() {
   }
 
   const center = screenToWorld(width / 2, height / 2);
-  const longitude = center.x / WORLD_SIZE * 360 - 180;
-  const latitude = 85 - ((center.y - WORLD_SIZE * 0.25) / (WORLD_SIZE * 0.5)) * 170;
   document.getElementById('coordinates').textContent = `X: ${Math.floor(center.x)} · Y: ${Math.floor(center.y)}`;
 }
+function prunePixelCache(bounds) {
+  const padChunks = 5;
+  const minCX = Math.max(0, Math.floor(bounds.minX / PIXEL_CHUNK_SIZE) - padChunks);
+  const maxCX = Math.floor(bounds.maxX / PIXEL_CHUNK_SIZE) + padChunks;
+  const minCY = Math.max(0, Math.floor(bounds.minY / PIXEL_CHUNK_SIZE) - padChunks);
+  const maxCY = Math.floor(bounds.maxY / PIXEL_CHUNK_SIZE) + padChunks;
+  for (const [chunkId, bucket] of pixelChunks) {
+    const split = chunkId.indexOf(':');
+    const cx = Number(chunkId.slice(0, split));
+    const cy = Number(chunkId.slice(split + 1));
+    if (cx >= minCX && cx <= maxCX && cy >= minCY && cy <= maxCY) continue;
+    let hasPendingPaint = false;
+    for (const key of bucket.keys()) if (pendingOptimistic.has(key)) { hasPendingPaint = true; break; }
+    if (hasPendingPaint) continue;
+    for (const key of bucket.keys()) pixels.delete(key);
+    pixelChunks.delete(chunkId);
+  }
+}
+
 function requestViewport() {
   clearTimeout(viewTimer);
   viewTimer = setTimeout(() => {
-    if (!socket.connected || camera.zoom < 0.075) return;
+    if (!socket.connected || camera.zoom < 0.18) return;
     const bounds = visibleBounds();
-    const key = [Math.floor(bounds.minX / 64), Math.floor(bounds.minY / 64), Math.floor(bounds.maxX / 64), Math.floor(bounds.maxY / 64)].join(':');
+    const key = [
+      Math.floor(bounds.minX / PIXEL_CHUNK_SIZE), Math.floor(bounds.minY / PIXEL_CHUNK_SIZE),
+      Math.floor(bounds.maxX / PIXEL_CHUNK_SIZE), Math.floor(bounds.maxY / PIXEL_CHUNK_SIZE)
+    ].join(':');
     if (key === lastBounds) return;
     lastBounds = key;
+    prunePixelCache(bounds);
     socket.emit('viewport:request', bounds);
   }, 150);
 }

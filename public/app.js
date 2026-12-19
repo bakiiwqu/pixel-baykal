@@ -173,7 +173,7 @@ function drawFrame() {
   const bounds = visibleBounds();
   // Stable world-anchored pixel grid. Each 256x256 tile is rasterized once
   // per zoom level and then reused from cache while the user pans around.
-  const cellWorld = camera.zoom >= 1 ? 1 : Math.pow(2, Math.max(0, Math.ceil(Math.log2(1 / camera.zoom))));
+  const cellWorld = camera.zoom >= 1 ? 1 : Math.pow(2, Math.max(0, Math.floor(Math.log2(1 / camera.zoom))));
   const cellScreen = cellWorld * camera.zoom;
   const leftWorld = camera.x - width / (2 * camera.zoom);
   const topWorld = camera.y - height / (2 * camera.zoom);
@@ -432,7 +432,7 @@ function ensureRBControls() {
   panel = document.createElement('div');
   panel.id = 'rbMapControls';
   panel.hidden = true;
-  panel.style.cssText = 'position:fixed;z-index:120;top:76px;left:50%;transform:translateX(-50%);display:flex;gap:7px;align-items:center;flex-wrap:wrap;padding:9px 11px;border:1px solid #f4c6c2;border-radius:13px;background:rgba(255,250,249,1);box-shadow:0 5px 22px rgba(60,35,35,.18);font:700 11px system-ui;color:#713b38;max-width:calc(100vw - 20px)';
+  panel.style.cssText = 'position:fixed;z-index:120;top:76px;left:50%;transform:translateX(-50%);display:none;gap:7px;align-items:center;flex-wrap:wrap;padding:9px 11px;border:1px solid #f4c6c2;border-radius:13px;background:rgba(255,250,249,1);box-shadow:0 5px 22px rgba(60,35,35,.18);font:700 11px system-ui;color:#713b38;max-width:calc(100vw - 20px)';
   const toggle = document.createElement('button'); toggle.id='rbToggle'; toggle.textContent='RB alanı seç';
   toggle.style.cssText='border:0;border-radius:9px;padding:9px 12px;background:#b94f49;color:white;font-weight:800';
   const apply = document.createElement('button'); apply.id='rbApply'; apply.textContent='RB uygula'; apply.hidden=true;
@@ -444,12 +444,12 @@ function ensureRBControls() {
   const hint = document.createElement('span'); hint.id='rbHint'; hint.textContent='Haritada alanı çizerek seç.';
   panel.append(toggle,apply,cancel,hint,close); document.body.append(panel);
   toggle.addEventListener('click',()=>{rbMode=!rbMode;rbSelection=null;toggle.textContent=rbMode?'RB seçiminden çık':'RB alanı seç';apply.hidden=true;cancel.hidden=!rbMode;hint.textContent=rbMode?'Haritada parmağınla sürükleyerek dikdörtgen çiz.':'Haritada alanı çizerek seç.';canvas.style.cursor=rbMode?'crosshair':'grab';draw();});
-  const stopRB=()=>{rbMode=false;rbSelection=null;panel.hidden=true;toggle.textContent='RB alanı seç';apply.hidden=true;cancel.hidden=true;hint.textContent='Haritada alanı çizerek seç.';canvas.style.cursor='grab';draw();};
+  const stopRB=()=>{rbMode=false;rbSelection=null;panel.hidden=true;panel.style.display='none';toggle.textContent='RB alanı seç';apply.hidden=true;cancel.hidden=true;hint.textContent='Haritada alanı çizerek seç.';canvas.style.cursor='grab';draw();};
   cancel.addEventListener('click',()=>{rbMode=false;rbSelection=null;toggle.textContent='RB alanı seç';apply.hidden=true;cancel.hidden=true;hint.textContent='Haritada alanı çizerek seç.';canvas.style.cursor='grab';draw();});
   close.addEventListener('click',stopRB);
   if(new URLSearchParams(location.search).get('rb')==='1'){
     history.replaceState({},'',location.pathname+location.hash);
-    panel.hidden=false;
+    panel.hidden=false; panel.style.display='flex';
   }
   apply.addEventListener('click',async()=>{
     if(!rbSelection||rbSubmitting)return;

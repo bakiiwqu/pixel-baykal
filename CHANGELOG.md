@@ -1,7 +1,6 @@
-# PixelBaykal 7.17.6
+# PixelBaykal 7.17.7
 
-- Boş hücrelere beyaz piksel yerleştirilmesi istemci ve sunucu tarafında engellendi.
-- Aynı renkteki mevcut piksele tekrar boya uygulanması engellendi; enerji ve istatistik harcanmaz.
-- Beyaz piksellere özel zorunlu dış çizgi kaldırıldı.
-- Piksel kenar çizgileri yalnızca ayarlardan açıldığında, yakınlaştırılmış görünümde gösterilir.
-- Piksel çizimi tek dünya hücresi boyutunda tutulur; sabit ekran kalınlıklı kenarlıkların uzaklaştırmada pikseli büyütmesi önlendi.
+- Harita pikselleri 256x256 dolu parça bitmap önbelleğiyle çizilir; zoom ve kaydırmada her piksel için tekrar ayrı çizim komutu üretilmez.
+- Piksel ekleme/silme işlemi yalnızca ilgili parçanın önbelleğini geçersiz kılar.
+- Mobil canvas çözünürlük çarpanı 1.5 ile sınırlandırılarak yakınlaştırma sırasında GPU/CPU çizim yükü azaltılır.
+- Kara haritası karo önbelleğinin kapasitesi artırıldı.

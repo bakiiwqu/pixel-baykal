@@ -522,3 +522,30 @@ body[data-theme="newyear"]::after{
   background:none!important;
   animation:none!important;
 }
+
+/* 7.17: feature tabs use the same large modal surface as profile. */
+.profile-card:has(#profileFeatureContent:not([hidden])){width:min(96vw,760px);height:min(88dvh,900px);max-height:88dvh;display:flex;flex-direction:column;overflow:hidden;padding:18px 18px 14px;text-align:left}
+#profileFeatureContent{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 2px 12px}
+#profileFeatureContent[hidden]{display:none}
+#profileFeatureContent #featureContent{min-height:100%;}
+#profileFeatureContent #featureView{padding:8px 0 16px}
+.profile-card:has(#profileFeatureContent:not([hidden])) .profile-tabs{flex:0 0 auto;margin-bottom:8px}
+#clanCreateForm[hidden]{display:none}
+.template-post-preview{display:flex;align-items:center;gap:12px;margin:10px 0 16px;padding:10px;border:1px solid var(--line);border-radius:12px;background:#f5faf8}
+.template-post-preview img{width:100px;height:100px;object-fit:contain;background:#eaf1ef;border-radius:9px}
+.template-post-preview span{font-size:12px;font-weight:800;color:var(--ink)}
+.admin-action-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+.admin-action-grid button,#featureView #openRBPanel,#featureView #showClanCreate{padding:10px 12px;border:1px solid #c9ded9;border-radius:10px;background:#eaf8f4;color:#245d5a;font-weight:800}
+#featureView h4{margin:18px 0 8px;color:var(--ink)}
+#featureView hr{border:0;border-top:1px solid var(--line);margin:18px 0}
+@media(max-width:600px){.profile-card:has(#profileFeatureContent:not([hidden])){width:96vw;height:88dvh;padding:14px 12px 10px}.template-post-preview img{width:82px;height:82px}}
+
+#adminHomeButton{position:absolute;right:0;bottom:calc(100% + 8px);pointer-events:auto;padding:9px 12px;border-radius:11px;background:#203b43;color:#fff;font-size:11px;font-weight:900;box-shadow:0 4px 14px #153c3b33}
+#adminHomeButton[hidden]{display:none}
+#clanEditForm[hidden]{display:none}
+#clanEditForm{padding:10px;margin:10px 0;border:1px solid var(--line);border-radius:12px;background:#f5faf8}
+
+.template-post-picker{display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,220px);align-items:end;gap:12px}
+.template-post-picker>label{min-width:0}
+.template-post-picker .template-post-preview{margin:0;min-width:0;flex-direction:column;align-items:center;text-align:center}
+@media(max-width:460px){.template-post-picker{grid-template-columns:minmax(0,1fr) 112px;gap:7px}.template-post-picker .template-post-preview{padding:6px}.template-post-picker .template-post-preview img{width:72px;height:72px}}

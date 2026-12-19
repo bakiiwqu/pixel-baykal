@@ -37,6 +37,7 @@ let energyUpdatedAt = Date.now();
 let pencilMode = false;
 let brushSize = 1;
 let featureData={templates:[],clans:[],posts:[],clan:null};
+let featureDataLoadedAt=0;
 let activeTemplate=null, templateImage=null, templateMode=false;
 let templateDrag=null, templateMoveMode=false, templateAdjustPinch=null;
 let templateOverlayVisible=localStorage.getItem('pixel-template-overlay')!=='off';
@@ -55,6 +56,9 @@ let restoreTimer = null;
 let restoring = false;
 let pendingPaints = new Map();
 let activeProfileTab = 'templates';
+let rbMode = false;
+let rbSelection = null;
+let rbSubmitting = false;
 
 function toast(message) {
   const element = document.getElementById('toast');
@@ -202,6 +206,10 @@ function drawFrame() {
         for (const item of landPaths) {
           if (item.maxX < tileMinX || item.minX > tileMaxX || item.maxY < tileMinY || item.minY > tileMaxY) continue;
           tileCtx.fill(item.path);
+          tileCtx.strokeStyle = '#ffffff';
+          tileCtx.lineWidth = Math.max(1, cellWorld * 1.8);
+          tileCtx.lineJoin = 'round';
+          tileCtx.stroke(item.path);
         }
         tileCtx.globalCompositeOperation = 'destination-out';
         for (const item of lakePaths) {
@@ -253,7 +261,7 @@ function drawFrame() {
         if (pixel.x < bounds.minX || pixel.x > bounds.maxX || pixel.y < bounds.minY || pixel.y > bounds.maxY) continue;
         ctx.fillStyle = pixel.color;
         ctx.fillRect(pixel.x, pixel.y, pixelSize, pixelSize);
-        if (pixel.color.toLowerCase() === '#ffffff' && camera.zoom >= 0.35) { ctx.strokeStyle = 'rgba(70,85,90,.55)'; ctx.lineWidth = Math.min(1, 0.35 / camera.zoom); ctx.strokeRect(pixel.x, pixel.y, 1, 1); }
+        if (camera.zoom >= 0.08 && pixel.color.toLowerCase() === '#ffffff') { ctx.strokeStyle = 'rgba(75,90,95,.38)'; ctx.lineWidth = 0.65 / camera.zoom; ctx.strokeRect(pixel.x, pixel.y, 1, 1); } else if (localStorage.getItem('pixel-grid-outline') === 'on' && camera.zoom >= 0.08) { ctx.strokeStyle = 'rgba(55,75,80,.42)'; ctx.lineWidth = 0.65 / camera.zoom; ctx.strokeRect(pixel.x, pixel.y, 1, 1); }
       }
     }
   }
@@ -263,6 +271,12 @@ function drawFrame() {
     ctx.save(); ctx.translate(width/2-camera.x*camera.zoom,height/2-camera.y*camera.zoom); ctx.scale(camera.zoom,camera.zoom); ctx.globalAlpha=templateMoveMode?0.92:0.88; ctx.imageSmoothingEnabled=false; ctx.drawImage(templateImage,activeTemplate.x,activeTemplate.y,activeTemplate.width,activeTemplate.height);
     if(templateMoveMode){ctx.globalAlpha=1;ctx.strokeStyle='#ffffff';ctx.lineWidth=Math.max(1,2/camera.zoom);ctx.setLineDash([5/camera.zoom,4/camera.zoom]);ctx.strokeRect(activeTemplate.x,activeTemplate.y,activeTemplate.width,activeTemplate.height);}
     ctx.restore();
+  }
+
+  if (rbSelection) {
+    const a=worldToScreen(rbSelection.x1,rbSelection.y1),b=worldToScreen(rbSelection.x2+1,rbSelection.y2+1);
+    const sx=Math.min(a.x,b.x),sy=Math.min(a.y,b.y),sw=Math.abs(b.x-a.x),sh=Math.abs(b.y-a.y);
+    ctx.save();ctx.fillStyle='rgba(220,45,45,.20)';ctx.strokeStyle='#d92f2f';ctx.lineWidth=2;ctx.setLineDash([7,4]);ctx.fillRect(sx,sy,sw,sh);ctx.strokeRect(sx,sy,sw,sh);ctx.restore();
   }
 
   const center = screenToWorld(width / 2, height / 2);
@@ -314,10 +328,6 @@ function removePixel(x, y) {
 function placeAt(screenX, screenY) {
   const point = screenToWorld(screenX, screenY);
   if (point.x < 0 || point.x >= WORLD_SIZE || point.y < 0 || point.y >= WORLD_SIZE) return;
-  if (typeof isLandWorld === 'function' && !isLandWorld(point.x, point.y, WORLD_SIZE)) {
-    toast('Burası su alanı. Yalnızca karaya piksel koyabilirsin.');
-    return;
-  }
   if (!isLoggedIn) {
     openAuth();
     toast('Piksel koymak için önce giriş yap.');
@@ -345,7 +355,6 @@ function placeAt(screenX, screenY) {
     for (let dx = -half; dx <= half; dx++) {
       const x = point.x + dx, y = point.y + dy;
       if (x < 0 || y < 0 || x >= WORLD_SIZE || y >= WORLD_SIZE) continue;
-      if (typeof isLandWorld === 'function' && !isLandWorld(x, y, WORLD_SIZE)) continue;
       const key = `${x},${y}`;
       const previous = pixels.get(key) || null;
       previousPixels[key] = previous;
@@ -371,7 +380,7 @@ function placeAt(screenX, screenY) {
 }
 
 function updateEnergyUI() {
-  const current = account?.owner ? 500 : Math.max(0, Math.min(500, energy + Math.max(0, Date.now() - energyUpdatedAt) / 1000));
+  const current = (account?.owner || account?.infiniteEnergy) ? 500 : Math.max(0, Math.min(500, energy + Math.max(0, Date.now() - energyUpdatedAt) / 1000));
   const value = document.getElementById('energyValue');
   const fill = document.getElementById('energyFill');
   if (value) value.textContent = `${current.toFixed(1).replace('.0','')} / 500`;
@@ -402,8 +411,45 @@ function makeActionButton(label, className, callback) {
   return button;
 }
 
+function ensureRBControls() {
+  let panel = document.getElementById('rbMapControls');
+  const allowed = account && ['owner','admin'].includes(account.role);
+  if (!allowed) { if (panel) panel.remove(); rbMode = false; rbSelection = null; return; }
+  if (panel) return;
+  panel = document.createElement('div');
+  panel.id = 'rbMapControls';
+  panel.style.cssText = 'position:fixed;z-index:120;top:76px;left:50%;transform:translateX(-50%);display:flex;gap:7px;align-items:center;padding:9px 11px;border:1px solid #f4c6c2;border-radius:13px;background:rgba(255,250,249,.97);box-shadow:0 5px 22px rgba(60,35,35,.18);font:700 11px system-ui;color:#713b38;max-width:calc(100vw - 20px)';
+  const toggle = document.createElement('button'); toggle.id='rbToggle'; toggle.textContent='RB alanı seç';
+  toggle.style.cssText='border:0;border-radius:9px;padding:9px 12px;background:#b94f49;color:white;font-weight:800';
+  const apply = document.createElement('button'); apply.id='rbApply'; apply.textContent='RB uygula'; apply.hidden=true;
+  apply.style.cssText='border:0;border-radius:9px;padding:9px 12px;background:#7d302c;color:white;font-weight:800';
+  const cancel = document.createElement('button'); cancel.id='rbCancel'; cancel.textContent='İptal'; cancel.hidden=true;
+  cancel.style.cssText='border:0;border-radius:9px;padding:9px 12px;background:#e9eeee;color:#42585a;font-weight:800';
+  const hint = document.createElement('span'); hint.id='rbHint'; hint.textContent='Yalnızca Admin / Owner';
+  panel.append(toggle,apply,cancel,hint); document.body.append(panel);
+  toggle.addEventListener('click',()=>{rbMode=!rbMode;rbSelection=null;toggle.textContent=rbMode?'RB seçiminden çık':'RB alanı seç';apply.hidden=true;cancel.hidden=!rbMode;hint.textContent=rbMode?'Haritada parmağınla sürükleyerek dikdörtgen çiz.':'Yalnızca Admin / Owner';canvas.style.cursor=rbMode?'crosshair':'grab';draw();});
+  cancel.addEventListener('click',()=>{rbMode=false;rbSelection=null;toggle.textContent='RB alanı seç';apply.hidden=true;cancel.hidden=true;hint.textContent='Yalnızca Admin / Owner';canvas.style.cursor='grab';draw();});
+  if(new URLSearchParams(location.search).get('rb')==='1'){history.replaceState({},'',location.pathname+location.hash);toggle.click();}
+  apply.addEventListener('click',async()=>{
+    if(!rbSelection||rbSubmitting)return;
+    const a=rbSelection; const minX=Math.min(a.x1,a.x2),maxX=Math.max(a.x1,a.x2),minY=Math.min(a.y1,a.y2),maxY=Math.max(a.y1,a.y2);
+    const cells=(maxX-minX+1)*(maxY-minY+1);
+    if(cells>250000){toast('RB alanı en fazla 250.000 hücre olabilir.');return;}
+    if(!confirm(`Seçilen ${cells.toLocaleString('tr-TR')} hücrelik alanı beyaza sıfırlamak istiyor musun?`))return;
+    rbSubmitting=true;apply.disabled=true;hint.textContent='RB uygulanıyor…';
+    try{
+      const response=await fetch('/api/admin/rb',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${savedToken}`},body:JSON.stringify({x1:minX,y1:minY,x2:maxX,y2:maxY})});
+      const data=await response.json();if(!response.ok)throw new Error(data.error||'RB uygulanamadı.');
+      toast(`RB tamamlandı. ${Number(data.removed||0).toLocaleString('tr-TR')} piksel sıfırlandı.`);
+      rbMode=false;rbSelection=null;toggle.textContent='RB alanı seç';apply.hidden=true;cancel.hidden=true;hint.textContent='Yalnızca Admin / Owner';canvas.style.cursor='grab';
+    }catch(error){toast(error.message);hint.textContent='Tekrar deneyebilirsin.';}
+    finally{rbSubmitting=false;apply.disabled=false;draw();}
+  });
+}
+
 function setAccount(nextAccount) {
   account = nextAccount || null;
+  ensureRBControls();
   isLoggedIn = Boolean(account);
   username = account?.username || '';
   document.getElementById('playerNameLabel').textContent = account?.nickname || username || 'Giriş yap';
@@ -421,7 +467,9 @@ function setAccount(nextAccount) {
   document.getElementById('ownerBadge').hidden=!(account && ['owner','admin','moderator'].includes(account.role));
   document.getElementById('ownerBadge').textContent=account?.owner?'✦ OWNER':account?.role==='admin'?'✦ ADMIN':account?.role==='moderator'?'✦ MOD':'✦';
   document.getElementById('ownerGallery').hidden=!(account && ['owner','admin','moderator'].includes(account.role));
-  document.getElementById('staffProfileTab').hidden=!(account?.owner);
+  document.getElementById('staffProfileTab').hidden=!(account?.owner||account?.role==='admin');
+  document.getElementById('staffProfileTab').textContent='Admin Panel';
+  const adminHome=document.getElementById('adminHomeButton');if(adminHome)adminHome.hidden=!(account?.owner||account?.role==='admin');
   if(document.getElementById('fontInput')) document.getElementById('fontInput').value=account?.font||'default';
   if(document.getElementById('frameInput')) document.getElementById('frameInput').value=account?.frame||'none';
   if(document.getElementById('profileBackgroundInput')) document.getElementById('profileBackgroundInput').value=account?.profileBackground||'mint';
@@ -618,8 +666,9 @@ async function featureApi(url,method='GET',body=null){
  if(body){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body);}
  return apiJson(url,opts);
 }
-async function loadFeatures(){
- try{featureData=await featureApi('/api/features');renderFeatures();}catch(e){toast(e.message);}
+async function loadFeatures(force=true){
+ if(!force && featureDataLoadedAt && Date.now()-featureDataLoadedAt<12000){renderFeatures();return;}
+ try{featureData=await featureApi('/api/features');featureDataLoadedAt=Date.now();renderFeatures();}catch(e){toast(e.message);}
 }
 function featureImage(file,max=512){
  return new Promise((resolve,reject)=>{const img=new Image(),u=URL.createObjectURL(file);img.onload=()=>{const scale=Math.min(1,max/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.width*scale));c.height=Math.max(1,Math.round(img.height*scale));c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);resolve({data:c.toDataURL('image/webp',.72),width:c.width,height:c.height});};img.onerror=reject;img.src=u;});
@@ -633,29 +682,41 @@ function showFeatureTab(tab){
  const v=document.getElementById('featureView');if(!v)return;
  if(tab==='statistics'){
   v.innerHTML='<h3>Günlük sıralama</h3><p>Bugün en çok piksel yerleştiren oyuncular.</p><div id="detailedStats" class="detailed-stats"><div class="stats-loading">Sıralama yükleniyor…</div></div>';
-  fetch('/api/leaderboard/daily').then(r=>r.json()).then(data=>{const root=document.getElementById('detailedStats');if(!root)return;const rows=data.leaderboard||[];root.innerHTML=rows.length?rows.map((u,i)=>`<div class="detailed-stat"><small>#${i+1} · ${escapeFeature(u.name)}</small><strong>${Number(u.count||0).toLocaleString('tr-TR')} px</strong></div>`).join(''):'Bugün henüz sıralama verisi yok.';}).catch(e=>{const root=document.getElementById('detailedStats');if(root)root.textContent=e.message;});
+  featureApi('/api/leaderboard/daily').then(data=>{const root=document.getElementById('detailedStats');if(!root)return;const rows=data.leaderboard||[];root.innerHTML=rows.length?rows.map((u,i)=>`<div class="detailed-stat"><small>#${i+1} · ${escapeFeature(u.name)}</small><strong>${Number(u.count||0).toLocaleString('tr-TR')} px</strong></div>`).join(''):'Bugün henüz sıralama verisi yok.';}).catch(e=>{const root=document.getElementById('detailedStats');if(root)root.textContent=e.message;});
  }else if(tab==='templates'){
   v.innerHTML=`<h3>Şablonlarım</h3><p>Görseli seçtiğinde doğrudan haritaya geçersin. Parmağınla sürükleyerek taşı, iki parmağınla yakınlaştırıp küçülterek boyutlandır. Bitirince Tamam'a bas.</p><label>Şablon adı<input id="tplName" placeholder="Şablon adı" maxlength="32"></label><label>Galeriden görsel seç<input id="tplFile" type="file" accept="image/png,image/jpeg,image/webp"></label><label class="template-overlay-setting"><input id="tplOverlayVisible" type="checkbox" ${templateOverlayVisible?'checked':''}> Şablonu normal modda da haritada göster</label><div id="tplList"></div>`;
   document.getElementById('tplOverlayVisible').onchange=e=>{templateOverlayVisible=e.target.checked;localStorage.setItem('pixel-template-overlay',templateOverlayVisible?'on':'off');draw();};
   const list=document.getElementById('tplList');(featureData.templates||[]).forEach(t=>{const row=document.createElement('div');row.className='feature-row';row.innerHTML=`<img src="${t.image}"><span>${escapeFeature(t.name)}<small>${t.x}, ${t.y} · ${t.width}×${t.height}</small></span>`;const use=document.createElement('button');use.textContent='Seç';use.onclick=()=>activateTemplate(t,false);const move=document.createElement('button');move.textContent='Düzenle';move.onclick=()=>activateTemplate(t,true);const del=document.createElement('button');del.textContent='Sil';del.onclick=async()=>{await featureApi('/api/templates/'+t.id,'DELETE');if(activeTemplate?.id===t.id){activeTemplate=null;templateImage=null;localStorage.removeItem('pixel-active-template');draw();}await loadFeatures();showFeatureTab('templates');};row.append(use,move,del);list.append(row);});
   document.getElementById('tplFile').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;const im=await featureImage(f,512);const name=document.getElementById('tplName').value.trim()||f.name.replace(/\.[^.]+$/,'').slice(0,32)||'Şablon';const tx=Math.round(WORLD_SIZE*(35+180)/360-im.width/2);const ty=Math.round(mapY(39)-im.height/2);const result=await featureApi('/api/templates','POST',{name,image:im.data,x:tx,y:ty,width:im.width,height:im.height});const item=result.template||result;await loadFeatures();activateTemplate(item,true,true);toast('Şablon haritaya eklendi. Taşı ve boyutlandır, sonra Tamam’a bas.');}catch(err){toast(err.message||'Şablon yüklenemedi.');e.target.value='';}};
  }else if(tab==='clans'){
-  v.innerHTML=`<h3>Klanlar</h3><p>Klan kurmak için 100.000, katılmak için 25.000 toplam piksel gerekir. Her oyuncu tek klana üye olabilir.</p>${featureData.clan?`<h3>${escapeFeature(featureData.clan.name)}</h3><p>${escapeFeature(featureData.clan.description||'')}</p><p>${featureData.clan.members.length} üye</p><button id="leaveClan">Klandan ayrıl</button>`:`<label>Klan adı<input id="clanName" maxlength="24"></label><label>Açıklama<input id="clanDesc" maxlength="160"></label><label>Klan görseli<input id="clanImage" type="file" accept="image/png,image/jpeg,image/webp"></label><button id="createClan">Klan kur</button>`}<div id="clanList"></div>`;
-  if(featureData.clan)document.getElementById('leaveClan').onclick=async()=>{try{await featureApi('/api/clans/leave','POST',{});await loadFeatures();}catch(e){toast(e.message);}};
-  else document.getElementById('createClan').onclick=async()=>{try{const file=document.getElementById('clanImage').files[0];const image=file?(await featureImage(file,512)).data:null;await featureApi('/api/clans','POST',{name:document.getElementById('clanName').value,description:document.getElementById('clanDesc').value,image});toast('Klan kuruldu.');await loadFeatures();}catch(e){toast(e.message);}};
-  const list=document.getElementById('clanList');(featureData.clans||[]).forEach(c=>{const r=document.createElement('div');r.className='feature-row';r.innerHTML=`${c.image?`<img src="${c.image}" alt="Klan görseli">`:''}<span><b>${escapeFeature(c.name)}</b><small>${c.members} üye · ${Number(c.totalPixels||0).toLocaleString('tr-TR')} toplam px · ${escapeFeature(c.description||'')}</small></span>`;const b=document.createElement('button');b.textContent='Katıl';b.onclick=async()=>{try{await featureApi('/api/clans/'+c.id+'/join','POST',{});toast('Klana katıldın.');await loadFeatures();}catch(e){toast(e.message);}};if(!featureData.clan)r.append(b);list.append(r);});
+  v.innerHTML=`<h3>Klanlar</h3><p>Klanını yönet veya diğer klanları keşfet.</p>${featureData.clan?`<div class="clan-current">${featureData.clan.image?`<img src="${featureData.clan.image}" alt="Klan fotoğrafı" style="width:76px;height:76px;object-fit:cover;border-radius:14px">`:''}<h3>${escapeFeature(featureData.clan.name)}</h3><p>${escapeFeature(featureData.clan.description||'')}</p><p>${featureData.clan.members.length} üye · ${Number(featureData.clan.totalPixels||0).toLocaleString('tr-TR')} toplam px</p><button id="editClanProfile">Klan profilini düzenle</button><div id="clanEditForm" hidden><label>Klan adı<input id="editClanName" maxlength="24" value="${escapeFeature(featureData.clan.name)}"></label><label>Açıklama<input id="editClanDesc" maxlength="160" value="${escapeFeature(featureData.clan.description||'')}"></label><label>Klan profil fotoğrafı<input id="editClanImage" type="file" accept="image/png,image/jpeg,image/webp"></label><button id="saveClanProfile">Kaydet</button></div><button id="leaveClan">Klandan ayrıl</button></div>`:''}<button id="showClanCreate" type="button">＋ Yeni klan oluştur</button><div id="clanCreateForm" hidden><label>Klan adı<input id="clanName" maxlength="24"></label><label>Açıklama<input id="clanDesc" maxlength="160"></label><label>Klan görseli<input id="clanImage" type="file" accept="image/png,image/jpeg,image/webp"></label><button id="createClan">Klan kur</button></div><h4>Diğer klanlar</h4><div id="clanList"></div>`;
+  if(featureData.clan){document.getElementById('editClanProfile').onclick=()=>{document.getElementById('clanEditForm').hidden=!document.getElementById('clanEditForm').hidden;};document.getElementById('saveClanProfile').onclick=async()=>{try{const file=document.getElementById('editClanImage').files[0];const image=file?(await featureImage(file,512)).data:featureData.clan.image;await featureApi('/api/clans/'+featureData.clan.id,'PUT',{name:document.getElementById('editClanName').value,description:document.getElementById('editClanDesc').value,image});toast('Klan profili güncellendi.');await loadFeatures();showFeatureTab('clans');}catch(e){toast(e.message);}};}
+  if(featureData.clan)document.getElementById('leaveClan').onclick=async()=>{try{await featureApi('/api/clans/leave','POST',{});await loadFeatures();showFeatureTab('clans');}catch(e){toast(e.message);}};
+  document.getElementById('showClanCreate').onclick=()=>{document.getElementById('clanCreateForm').hidden=!document.getElementById('clanCreateForm').hidden;};
+  document.getElementById('createClan').onclick=async()=>{try{const file=document.getElementById('clanImage').files[0];const image=file?(await featureImage(file,512)).data:null;await featureApi('/api/clans','POST',{name:document.getElementById('clanName').value,description:document.getElementById('clanDesc').value,image});toast('Klan kuruldu.');await loadFeatures();showFeatureTab('clans');}catch(e){toast(e.message);}};
+  const list=document.getElementById('clanList');(featureData.clans||[]).forEach(c=>{const r=document.createElement('div');r.className='feature-row';r.innerHTML=`${c.image?`<img src="${c.image}" alt="Klan görseli">`:''}<span><b>${escapeFeature(c.name)}</b><small>${c.members} üye · ${Number(c.totalPixels||0).toLocaleString('tr-TR')} toplam px · ${escapeFeature(c.description||'')}</small></span>`;const b=document.createElement('button');b.textContent='Katıl';b.onclick=async()=>{try{await featureApi('/api/clans/'+c.id+'/join','POST',{});toast('Klana katıldın.');await loadFeatures();}catch(e){toast(e.message);}};if(!featureData.clan)r.append(b);if(['owner','admin'].includes(account?.role)){const del=document.createElement('button');del.textContent='Klanı sil';del.className='danger';del.onclick=async()=>{if(!confirm(`${c.name} klanını silmek istiyor musun?`))return;try{await featureApi('/api/admin/clans/'+c.id,'DELETE');toast('Klan silindi.');await loadFeatures();showFeatureTab('clans');}catch(e){toast(e.message);}};r.append(del);}list.append(r);});
  }else if(tab==='posts'){
-  v.innerHTML=`<h3>Topluluk gönderileri</h3><label>Başlık<input id="postTitle" maxlength="40"></label><label>Açıklama<textarea id="postDesc" maxlength="240"></textarea></label><label>Paylaşılacak şablon<select id="postTemplate">${(featureData.templates||[]).map(t=>`<option value="${t.id}">${escapeFeature(t.name)}</option>`).join('')}</select></label><button id="postPublish">Yayınla</button><div id="postList"></div>`;
-  document.getElementById('postPublish').onclick=async()=>{try{const t=(featureData.templates||[]).find(x=>x.id===document.getElementById('postTemplate').value);if(!t)throw Error('Önce Şablonlarım bölümünden bir şablon ekle.');await featureApi('/api/posts','POST',{title:document.getElementById('postTitle').value,description:document.getElementById('postDesc').value,templateId:t.id});toast('Gönderi yayınlandı.');await loadFeatures();showFeatureTab('posts');}catch(e){toast(e.message);}};
-  const list=document.getElementById('postList');(featureData.posts||[]).forEach(p=>{const r=document.createElement('div');r.className='feature-row';r.innerHTML=`<img src="${p.image}"><span><b>${escapeFeature(p.title)}</b><small>${escapeFeature(p.author)} · ${escapeFeature(p.description||'')}</small></span>`;const b=document.createElement('button');b.textContent='Şablonlarıma ekle';b.onclick=async()=>{try{await featureApi('/api/posts/'+p.id+'/add-template','POST',{x:Math.floor(camera.x),y:Math.floor(camera.y)});toast('Şablonlarına eklendi.');await loadFeatures();}catch(e){toast(e.message);}};r.append(b);list.append(r);});
+  v.innerHTML=`<h3>Topluluk gönderileri</h3><label>Başlık<input id="postTitle" maxlength="40"></label><label>Açıklama<textarea id="postDesc" maxlength="240"></textarea></label><div class="template-post-picker"><label>Paylaşılacak şablon<select id="postTemplate">${(featureData.templates||[]).map(t=>`<option value="${t.id}">${escapeFeature(t.name)}</option>`).join('')}</select></label><div class="template-post-preview"><img id="postTemplatePreview" alt="Şablon önizlemesi"><span id="postTemplatePreviewName"></span></div></div><button id="postPublish">Yayınla</button><div id="postList"></div>`;
+  const previewPostTemplate=()=>{const t=(featureData.templates||[]).find(x=>x.id===document.getElementById('postTemplate').value);const im=document.getElementById('postTemplatePreview');im.src=t?.image||'';document.getElementById('postTemplatePreviewName').textContent=t?.name||'Şablon seç';};document.getElementById('postTemplate').onchange=previewPostTemplate;previewPostTemplate();document.getElementById('postPublish').onclick=async()=>{try{const t=(featureData.templates||[]).find(x=>x.id===document.getElementById('postTemplate').value);if(!t)throw Error('Önce Şablonlarım bölümünden bir şablon ekle.');await featureApi('/api/posts','POST',{title:document.getElementById('postTitle').value,description:document.getElementById('postDesc').value,templateId:t.id});toast('Gönderi yayınlandı.');await loadFeatures();showFeatureTab('posts');}catch(e){toast(e.message);}};
+  const list=document.getElementById('postList');(featureData.posts||[]).forEach(p=>{const r=document.createElement('div');r.className='feature-row';r.innerHTML=`<img src="${p.image}"><span><b>${escapeFeature(p.title)}</b><small>${escapeFeature(p.author)} · ${escapeFeature(p.description||'')}</small></span>`;const b=document.createElement('button');b.textContent='Şablonlarıma ekle';b.onclick=async()=>{try{await featureApi('/api/posts/'+p.id+'/add-template','POST',{x:Math.floor(camera.x),y:Math.floor(camera.y)});toast('Şablonlarına eklendi.');await loadFeatures();}catch(e){toast(e.message);}};r.append(b);if(['owner','admin'].includes(account?.role)){const del=document.createElement('button');del.textContent='Gönderiyi sil';del.className='danger';del.onclick=async()=>{if(!confirm('Bu gönderi silinsin mi?'))return;try{await featureApi('/api/admin/posts/'+p.id,'DELETE');await loadFeatures();showFeatureTab('posts');}catch(e){toast(e.message);}};r.append(del);}list.append(r);});
  }else if(tab==='settings'){
-  v.innerHTML=`<h3>Görünüm</h3><label>Arayüz teması<select id="themeChoice"><option value="mint">Mint</option><option value="dark">Koyu</option><option value="ocean">Okyanus</option><option value="sunset">Gün batımı</option></select></label><label class="template-overlay-setting"><input id="templateOverlayChoice" type="checkbox" ${templateOverlayVisible?'checked':''}> Şablonları normal modda göster</label><p>Tema ve şablon görünümü bu cihazda saklanır.</p>`;
-  const sel=document.getElementById('themeChoice');sel.value=localStorage.getItem('pixel-theme')==='newyear'?'mint':(localStorage.getItem('pixel-theme')||'mint');sel.onchange=()=>{document.body.dataset.theme=sel.value;localStorage.setItem('pixel-theme',sel.value);localStorage.setItem('pixel-theme-version','1');draw();};document.getElementById('templateOverlayChoice').onchange=e=>{templateOverlayVisible=e.target.checked;localStorage.setItem('pixel-template-overlay',templateOverlayVisible?'on':'off');draw();};
+  v.innerHTML=`<h3>Görünüm</h3><label>Arayüz teması<select id="themeChoice"><option value="mint">Mint</option><option value="dark">Koyu</option><option value="ocean">Okyanus</option><option value="sunset">Gün batımı</option></select></label><label class="template-overlay-setting"><input id="templateOverlayChoice" type="checkbox" ${templateOverlayVisible?'checked':''}> Şablonları normal modda göster</label><label class="template-overlay-setting"><input id="pixelGridOutlineChoice" type="checkbox" ${localStorage.getItem('pixel-grid-outline')==='on'?'checked':''}> Piksellerin kenar çizgilerini göster</label><p>Tema ve görünüm tercihleri bu cihazda saklanır.</p>`;
+  const sel=document.getElementById('themeChoice');sel.value=localStorage.getItem('pixel-theme')==='newyear'?'mint':(localStorage.getItem('pixel-theme')||'mint');sel.onchange=()=>{document.body.dataset.theme=sel.value;localStorage.setItem('pixel-theme',sel.value);localStorage.setItem('pixel-theme-version','1');draw();};document.getElementById('templateOverlayChoice').onchange=e=>{templateOverlayVisible=e.target.checked;localStorage.setItem('pixel-template-overlay',templateOverlayVisible?'on':'off');draw();};document.getElementById('pixelGridOutlineChoice').onchange=e=>{localStorage.setItem('pixel-grid-outline',e.target.checked?'on':'off');draw();};
  }else if(tab==='staff'){
-  v.innerHTML=`<h3>Yetki yönetimi</h3><label>Kullanıcı adı<input id="staffName"></label><label>Rol<select id="staffRole"><option value="player">Oyuncu</option><option value="moderator">Moderatör</option><option value="admin">Admin</option></select></label><button id="staffSave">Yetkiyi kaydet</button><hr><label>Banlanacak kullanıcı<input id="banName"></label><button id="banUser">Kalıcı ban</button><button id="unbanUser">Banı kaldır</button>`;
-  document.getElementById('staffSave').onclick=async()=>{try{await featureApi('/api/owner/role','POST',{username:document.getElementById('staffName').value,role:document.getElementById('staffRole').value});toast('Yetki güncellendi.');}catch(e){toast(e.message);}};
-  document.getElementById('banUser').onclick=async()=>{try{await featureApi('/api/owner/ban','POST',{username:document.getElementById('banName').value});toast('Oyuncu banlandı.');}catch(e){toast(e.message);}};
-  document.getElementById('unbanUser').onclick=async()=>{try{await featureApi('/api/owner/ban','POST',{username:document.getElementById('banName').value,unban:true});toast('Ban kaldırıldı.');}catch(e){toast(e.message);}};
+  const isOwner=Boolean(account?.owner||account?.role==='owner');
+  v.innerHTML=`<h3>Admin Panel</h3><p>Yetkiler, moderasyon ve oyuncu yönetimi tek panelde.</p>${isOwner?`<h4>Rol yönetimi</h4><label>Kullanıcı adı<input id="staffName"></label><label>Rol<select id="staffRole"><option value="player">Oyuncu</option><option value="moderator">Moderatör</option><option value="admin">Admin</option></select></label><button id="staffSave">Yetkiyi kaydet</button>`:''}<hr><h4>Oyuncu işlemleri</h4><label>Kullanıcı adı<input id="banName" placeholder="Oyuncu adı"></label><label>İşlem süresi (dakika)<input id="banMinutes" type="number" min="1" max="43200" value="60"></label><div class="admin-action-grid"><button id="tempBanNow">Süreli ban</button>${isOwner?`<button id="permBanNow">Kalıcı ban</button>`:''}<button id="unbanNow">Banı kaldır</button><button id="muteNow">Sustur</button><button id="unmuteNow">Susturmayı kaldır</button></div><h4>Sonsuz enerji</h4><p>Seçilen oyuncuya sınırsız enerji ver veya geri al.</p><div class="admin-action-grid"><button id="energyOn">Sonsuz enerji ver</button><button id="energyOff">Sonsuz enerjiyi kaldır</button></div>${isOwner?`<h4>Owner işlemleri</h4><button id="resetCount" class="danger">Oyuncunun piksel sayısını sıfırla</button>`:''}<h4>RB</h4><p>Haritada alanı parmağınla çizerek sıfırla.</p><button id="openRBPanel">Haritada RB alanı seç</button>`;
+  const getName=()=>document.getElementById('banName')?.value.trim()||'';
+  const getMinutes=()=>Math.max(1,Math.min(43200,Number(document.getElementById('banMinutes')?.value||60)));
+  const doModerate=async(action,minutes=getMinutes())=>{if(!getName())throw Error('Kullanıcı adı gir.');await featureApi('/api/admin/moderate','POST',{username:getName(),action,minutes});toast('İşlem uygulandı.');};
+  if(isOwner)document.getElementById('staffSave').onclick=async()=>{try{await featureApi('/api/owner/role','POST',{username:document.getElementById('staffName').value,role:document.getElementById('staffRole').value});toast('Yetki güncellendi.');}catch(e){toast(e.message);}};
+  document.getElementById('tempBanNow').onclick=async()=>{try{await doModerate('ban');}catch(e){toast(e.message);}};
+  if(document.getElementById('permBanNow'))document.getElementById('permBanNow').onclick=async()=>{try{if(!getName())throw Error('Kullanıcı adı gir.');await featureApi('/api/owner/ban','POST',{username:getName()});toast('Kalıcı ban uygulandı.');}catch(e){toast(e.message);}};
+  document.getElementById('unbanNow').onclick=async()=>{try{await doModerate('unban',1);}catch(e){toast(e.message);}};
+  document.getElementById('muteNow').onclick=async()=>{try{await doModerate('mute');}catch(e){toast(e.message);}};
+  document.getElementById('unmuteNow').onclick=async()=>{try{await doModerate('unmute',1);}catch(e){toast(e.message);}};
+  for(const [id,enabled] of [['energyOn',true],['energyOff',false]])document.getElementById(id).onclick=async()=>{try{if(!getName())throw Error('Kullanıcı adı gir.');await featureApi('/api/admin/infinite-energy','POST',{username:getName(),enabled});toast(enabled?'Sonsuz enerji verildi.':'Sonsuz enerji kaldırıldı.');}catch(e){toast(e.message);}};
+  if(isOwner)document.getElementById('resetCount').onclick=async()=>{try{if(!getName())throw Error('Kullanıcı adı gir.');await featureApi('/api/owner/reset-pixels','POST',{username:getName()});toast('Piksel sayısı sıfırlandı.');}catch(e){toast(e.message);}};
+  document.getElementById('openRBPanel').onclick=()=>{location.href='/?rb=1';};
  }
 }
 function escapeFeature(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -667,6 +728,7 @@ function activateTemplate(t,adjust=false,focusTurkey=false){
 }
 
 document.getElementById('profileButton').addEventListener('click', () => document.getElementById('profileModal').classList.remove('hidden'));
+document.getElementById('adminHomeButton')?.addEventListener('click',()=>{document.getElementById('profileModal').classList.remove('hidden');document.querySelector('[data-profile-tab="staff"]')?.click();});
 document.getElementById('templateEditorDone').addEventListener('click',async()=>{if(!activeTemplate)return;try{await featureApi('/api/templates/'+activeTemplate.id,'PUT',{x:activeTemplate.x,y:activeTemplate.y,width:activeTemplate.width,height:activeTemplate.height});templateMoveMode=false;templateDrag=null;templateAdjustPinch=null;document.getElementById('templateEditorBar').hidden=true;templateOverlayVisible=true;localStorage.setItem('pixel-template-overlay','on');draw();toast('Şablon konumu ve boyutu kaydedildi.');}catch(e){toast(e.message);}});
 document.querySelectorAll('[data-profile-tab]').forEach(btn=>btn.addEventListener('click',async()=>{
  const tab=btn.dataset.profileTab;
@@ -676,7 +738,7 @@ document.querySelectorAll('[data-profile-tab]').forEach(btn=>btn.addEventListene
  if(tab==='profile'){main.hidden=false;extra.hidden=true;document.querySelector('.profile-card').scrollTo({top:0,behavior:'smooth'});return;}
  main.hidden=true;extra.hidden=false;activeProfileTab=tab;extra.scrollTop=0;
  if(tab==='statistics'){showFeatureTab('statistics');return;}
- await loadFeatures();showFeatureTab(tab);
+ if(featureDataLoadedAt && Date.now()-featureDataLoadedAt<12000){showFeatureTab(tab);}else loadFeatures(true).then(()=>showFeatureTab(tab));
 }));
 document.getElementById('avatarInput').addEventListener('change', async event => {
   const file = event.target.files?.[0];
@@ -773,11 +835,11 @@ document.getElementById('pencilToggle').addEventListener('contextmenu',e=>{e.pre
 document.getElementById('pencilToggle').addEventListener('touchstart',()=>{window.__pencilHold=setTimeout(showPaintModeMenu,550);},{passive:true});
 ['touchend','touchcancel'].forEach(ev=>document.getElementById('pencilToggle').addEventListener(ev,()=>clearTimeout(window.__pencilHold)));
 document.querySelectorAll('[data-paint-mode]').forEach(btn=>btn.addEventListener('click',()=>{if(btn.dataset.paintMode==='template'&&!activeTemplate){toast('Önce profil menüsünden bir şablon seç.');return;}templateMode=btn.dataset.paintMode==='template';document.getElementById('paintModeMenu').hidden=true;toast(templateMode?'Şablon modu seçildi':'Normal kalem seçildi');draw();}));
-function updateBrushOptions(){const count=Number(account?.pixelsPlaced||0);document.querySelectorAll('[data-brush]').forEach(btn=>{const size=Number(btn.dataset.brush);const unlocked=Boolean(account?.owner)||size===1||(size===3&&count>=10000)||(size===5&&count>=50000);btn.disabled=false;btn.classList.toggle('locked',!unlocked);btn.classList.toggle('selected',size===brushSize);btn.title=unlocked?`${size}×${size}`:`${size===3?'10.000':'50.000'} piksel yerleştirmen gerekiyor`;});if(!account?.owner&&(![1,3,5].includes(brushSize)||(brushSize===3&&count<10000)||(brushSize===5&&count<50000)))brushSize=1;}
+function updateBrushOptions(){const count=Number(account?.pixelsPlaced||0);document.querySelectorAll('[data-brush]').forEach(btn=>{const size=Number(btn.dataset.brush);const unlocked=Boolean(account?.owner||account?.role==='admin')||size===1||(size===3&&count>=10000)||(size===5&&count>=50000);btn.disabled=false;btn.classList.toggle('locked',!unlocked);btn.classList.toggle('selected',size===brushSize);btn.title=unlocked?`${size}×${size}`:`${size===3?'10.000':'50.000'} piksel yerleştirmen gerekiyor`;});if(!account?.owner&&account?.role!=='admin'&&(![1,3,5].includes(brushSize)||(brushSize===3&&count<10000)||(brushSize===5&&count<50000)))brushSize=1;}
 const brushPicker=document.getElementById('brushPicker');
 const brushToggle=document.getElementById('brushToggle');
 brushToggle?.addEventListener('click',()=>{const open=brushPicker.hidden;brushPicker.hidden=!open;brushToggle.setAttribute('aria-expanded',String(open));brushToggle.setAttribute('aria-label',open?'Fırça boyutlarını kapat':'Fırça boyutlarını aç');brushToggle.classList.toggle('active',open);});
-document.querySelectorAll('[data-brush]').forEach(btn=>btn.addEventListener('click',()=>{const size=Number(btn.dataset.brush),count=Number(account?.pixelsPlaced||0);if(!account?.owner&&((size===3&&count<10000)||(size===5&&count<50000))){toast(`${size===3?'3×3 için 10.000':'5×5 için 50.000'} piksel yerleştirmen gerekiyor.`);return;}brushSize=size;updateBrushOptions();brushPicker.hidden=true;brushToggle?.setAttribute('aria-expanded','false');brushToggle?.classList.remove('active');brushToggle?.setAttribute('aria-label','Fırça boyutlarını aç');}));
+document.querySelectorAll('[data-brush]').forEach(btn=>btn.addEventListener('click',()=>{const size=Number(btn.dataset.brush),count=Number(account?.pixelsPlaced||0);if(!account?.owner&&account?.role!=='admin'&&((size===3&&count<10000)||(size===5&&count<50000))){toast(`${size===3?'3×3 için 10.000':'5×5 için 50.000'} piksel yerleştirmen gerekiyor.`);return;}brushSize=size;updateBrushOptions();brushPicker.hidden=true;brushToggle?.setAttribute('aria-expanded','false');brushToggle?.classList.remove('active');brushToggle?.setAttribute('aria-label','Fırça boyutlarını aç');}));
 document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => {
   document.getElementById(button.dataset.close).classList.remove('open');
   if (button.dataset.close === 'chatPanel') { chatOpen = false; document.getElementById('chatToggle').classList.remove('active'); }
@@ -846,6 +908,7 @@ function updateLeaderboard(items) {
 function pointerDistance(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
 canvas.addEventListener('pointerdown',event=>{
   canvas.setPointerCapture(event.pointerId);pointerMap.set(event.pointerId,{x:event.clientX,y:event.clientY});drawCancelled=false;
+  if(rbMode){if(pointerMap.size===1){const r=canvas.getBoundingClientRect(),pt=screenToWorld(event.clientX-r.left,event.clientY-r.top);rbSelection={x1:pt.x,y1:pt.y,x2:pt.x,y2:pt.y};panState={id:event.pointerId,startX:event.clientX,startY:event.clientY,lastX:event.clientX,lastY:event.clientY,moved:false,rb:true};draw();}return;}
   if(templateMoveMode){
     if(pointerMap.size===1){templateDrag={id:event.pointerId,startX:event.clientX,startY:event.clientY,worldX:activeTemplate.x,worldY:activeTemplate.y};}
     else if(pointerMap.size===2){templateDrag=null;const pts=[...pointerMap.values()];templateAdjustPinch={distance:Math.max(1,pointerDistance(pts[0],pts[1])),width:activeTemplate.width,height:activeTemplate.height,centerX:activeTemplate.x+activeTemplate.width/2,centerY:activeTemplate.y+activeTemplate.height/2};}
@@ -859,6 +922,7 @@ canvas.addEventListener('pointerdown',event=>{
 });
 canvas.addEventListener('pointermove',event=>{
   if(!pointerMap.has(event.pointerId))return;pointerMap.set(event.pointerId,{x:event.clientX,y:event.clientY});
+  if(rbMode&&panState?.rb&&panState.id===event.pointerId&&rbSelection){const r=canvas.getBoundingClientRect(),pt=screenToWorld(event.clientX-r.left,event.clientY-r.top);rbSelection.x2=pt.x;rbSelection.y2=pt.y;const apply=document.getElementById('rbApply');if(apply)apply.hidden=false;const hint=document.getElementById('rbHint');if(hint)hint.textContent=`${Math.abs(rbSelection.x2-rbSelection.x1)+1} × ${Math.abs(rbSelection.y2-rbSelection.y1)+1} hücre`;draw();return;}
   if(templateMoveMode){
     if(pointerMap.size>=2&&templateAdjustPinch){const pts=[...pointerMap.values()].slice(0,2);const dist=Math.max(1,pointerDistance(pts[0],pts[1]));const scale=dist/templateAdjustPinch.distance;activeTemplate.width=Math.max(8,Math.min(2048,Math.round(templateAdjustPinch.width*scale)));activeTemplate.height=Math.max(8,Math.min(2048,Math.round(templateAdjustPinch.height*scale)));activeTemplate.x=Math.max(0,Math.round(templateAdjustPinch.centerX-activeTemplate.width/2));activeTemplate.y=Math.max(0,Math.round(templateAdjustPinch.centerY-activeTemplate.height/2));draw();}
     else if(templateDrag&&templateDrag.id===event.pointerId){activeTemplate.x=Math.max(0,Math.floor(templateDrag.worldX+(event.clientX-templateDrag.startX)/camera.zoom));activeTemplate.y=Math.max(0,Math.floor(templateDrag.worldY+(event.clientY-templateDrag.startY)/camera.zoom));draw();}
@@ -873,10 +937,11 @@ canvas.addEventListener('pointermove',event=>{
 });
 canvas.addEventListener('pointerup',event=>{
   const wasTap=pointerMap.size===1&&panState&&panState.id===event.pointerId&&!panState.moved;const rect=canvas.getBoundingClientRect();pointerMap.delete(event.pointerId);
+  if(rbMode&&panState?.rb&&panState.id===event.pointerId){panState=null;if(rbSelection){const apply=document.getElementById('rbApply');if(apply)apply.hidden=false;}draw();return;}
   if(templateMoveMode){templateDrag=null;templateAdjustPinch=null;if(pointerMap.size===1){const[id,pt]=[...pointerMap.entries()][0];templateDrag={id,startX:pt.x,startY:pt.y,worldX:activeTemplate.x,worldY:activeTemplate.y};}return;}
   if(wasTap&&!drawCancelled)placeAt(event.clientX-rect.left,event.clientY-rect.top);if(pointerMap.size===1){const[id,pt]=[...pointerMap.entries()][0];panState={id,startX:pt.x,startY:pt.y,lastX:pt.x,lastY:pt.y,moved:true};pinchState=null;}else if(pointerMap.size===0){panState=null;pinchState=null;drawCancelled=false;}
 });
-canvas.addEventListener('pointercancel',event=>{if(templateMoveMode){templateDrag=null;templateAdjustPinch=null;}pointerMap.delete(event.pointerId);drawCancelled=true;if(pointerMap.size<2)pinchState=null;if(pointerMap.size===0)panState=null;});
+canvas.addEventListener('pointercancel',event=>{if(rbMode&&panState?.rb){rbSelection=null;panState=null;const apply=document.getElementById('rbApply');if(apply)apply.hidden=true;draw();}if(templateMoveMode){templateDrag=null;templateAdjustPinch=null;}pointerMap.delete(event.pointerId);drawCancelled=true;if(pointerMap.size<2)pinchState=null;if(pointerMap.size===0)panState=null;});
 canvas.addEventListener('wheel', event => {
   event.preventDefault();
   const rect = canvas.getBoundingClientRect();
@@ -939,7 +1004,7 @@ socket.on('chat:history', list => {
 socket.on('chat:message', addChatMessage);
 socket.on('chat:error', data => toast(data.message || 'Mesaj gönderilemedi.'));
 socket.on('auth:ready', setAccount);
-socket.on('energy:update', data => { energy = Number(data.energy ?? 0); energyUpdatedAt = Number(data.energyUpdatedAt || Date.now()); updateEnergyUI(); });
+socket.on('energy:update', data => { energy = Number(data.energy ?? 0); energyUpdatedAt = Number(data.energyUpdatedAt || Date.now()); if(account&&typeof data.infinite==='boolean')account.infiniteEnergy=data.infinite; updateEnergyUI(); });
 socket.on('report:received', () => toast('Bildirim moderasyon kuyruğuna gönderildi.'));
 socket.on('action:error', data => toast(data.message || 'İşlem tamamlanamadı.'));
 socket.on('storage:status', data => {

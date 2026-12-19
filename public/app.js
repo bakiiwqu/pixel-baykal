@@ -21,6 +21,9 @@ let pixels = new Map();
 const PIXEL_CHUNK_SIZE = 256;
 const pixelChunks = new Map();
 let drawQueued = false;
+// Cached canvas background state; required before the first drawFrame().
+let cachedBackground = null;
+let cachedBackgroundKey = '';
 // Optimistic local pixels are rendered immediately, before the database write completes.
 const pendingOptimistic = new Map();
 let camera = { x: WORLD_SIZE / 2, y: WORLD_SIZE / 2, zoom: 0 };
@@ -80,14 +83,14 @@ const LAND_TILE_CACHE_LIMIT = 40;
 const LAND_OVERVIEW_ZOOM = 0.05;
 const LAND_OVERVIEW_IMAGE = new Image();
 LAND_OVERVIEW_IMAGE.decoding = 'async';
-LAND_OVERVIEW_IMAGE.src = '/land-overview.png?v=7.17.10';
+LAND_OVERVIEW_IMAGE.src = '/land-overview.png?v=7.17.11';
 LAND_OVERVIEW_IMAGE.addEventListener('load', () => draw());
 let landTileRequestTimer = null;
 let queuedLandTiles = new Map();
 let landTileWorker = null;
 try {
   if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
-    landTileWorker = new Worker('/land-worker.js?v=7.17.10');
+    landTileWorker = new Worker('/land-worker.js?v=7.17.11');
     landTileWorker.onmessage = event => {
       const message = event.data || {};
       if (message.key) pendingLandTiles.delete(message.key);

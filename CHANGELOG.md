@@ -1,5 +1,7 @@
-# PixelBaykal 7.17.4
+# PixelBaykal 7.17.5
 
-- RB paneli varsayılan olarak gerçekten gizli başlar; yalnızca Admin Panel üzerinden RB alanı seçme işlemi başlatıldığında açılır.
-- RB panelindeki kapatma düğmesi paneli, seçim modunu ve seçili alanı tamamen kapatır.
-- Harita yakınlaştırma dışı seviyelerde LOD hücreleri 1 ekran pikselini aşmayacak şekilde düzeltildi; uzaklaştırınca boş harita hücrelerinin büyümesi azaltıldı.
+- Fırça boyutu menüsüne “Yalnızca karayı boya” seçeneği eklendi.
+- Seçenek hem kalemle sürükleyerek çizimde hem tek dokunuşla piksel yerleştirmede geçerlidir.
+- 3×3 ve 5×5 fırçalarda yalnızca kara hücreleri yerleştirilir; deniz hücreleri atlanır.
+- Kara kontrolü sunucuda da doğrulanır; istemci tarafındaki değişiklik tek başına yeterli değildir.
+- Tercih cihazda hatırlanır.

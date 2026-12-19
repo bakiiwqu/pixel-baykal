@@ -771,9 +771,12 @@ io.on('connection', socket => {
       const cells = [];
       for (let dy=-half; dy<=half; dy++) for (let dx=-half; dx<=half; dx++) {
         const px=x+dx, py=y+dy;
-        if (px>=0 && py>=0 && px<WORLD_SIZE && py<WORLD_SIZE) cells.push({x:px,y:py});
+        if (px>=0 && py>=0 && px<WORLD_SIZE && py<WORLD_SIZE) {
+          if (payload?.landOnly && !isLandWorld(px, py, WORLD_SIZE)) continue;
+          cells.push({x:px,y:py});
+        }
       }
-      if (!cells.length) return reject('bounds', 'Harita sınırlarının dışına çıkıldı.');
+      if (!cells.length) return reject('bounds', payload?.landOnly ? 'Fırçanın altında boyanabilir kara yok.' : 'Harita sınırlarının dışına çıkıldı.');
       const groupKey = account.energyGroupHash || bindEnergyGroup(account, socket.handshake.address);
       const pool = energyPools[groupKey] || (energyPools[groupKey]={energy:ENERGY_MAX,updatedAt:now});
       const hasInfiniteEnergy = isOwner(account) || Boolean(account.infiniteEnergy);

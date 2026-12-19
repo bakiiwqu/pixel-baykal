@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#9ce7e2">
+  <title>PixelBaykal | Moderasyon</title>
+  <link rel="stylesheet" href="/style.css?v=6.1.0">
+  <style>
+    body{min-height:100%;height:auto;overflow:auto;background:#e8f5f1;padding:26px 14px}
+    .admin{width:min(850px,100%);margin:32px auto;background:#fbfefb;border:1px solid #fff;border-radius:20px;padding:clamp(18px,4vw,30px);box-shadow:var(--shadow)}
+    .admin h1{margin:0;color:#1c4248;font-size:22px}.admin p{color:#819997;font-size:13px}
+    .report{padding:16px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
+    .report-info{font-size:12px;color:#45696c}.report-actions{display:flex;gap:7px;flex-wrap:wrap}
+    .report button,.back{padding:9px 12px;border-radius:10px;background:#236f79;color:#fff;font-size:11px;font-weight:800}
+    .report button.danger{background:#b95a55}.back{display:inline-block;text-decoration:none;margin-top:14px;background:#eaf4ef;color:#356b70}
+    #status{min-height:20px}.empty{padding:25px 8px;text-align:center;color:#8da3a0;font-size:12px}
+  </style>
+</head>
+<body>
+  <main class="admin">
+    <h1>PixelBaykal · Moderasyon</h1>
+    <p>Oyuncu bildirimlerini ve sohbet raporlarını buradan inceleyebilir, sohbet ihlallerinde susturma veya geçici ban uygulayabilirsin.</p>
+    <section style="margin:18px 0;padding:14px;border:1px solid var(--line);border-radius:14px;background:#f4faf7">
+      <h2 style="font-size:16px;color:#1c4248">Oyuncu işlemleri</h2>
+      <label style="display:block;margin:8px 0">Kullanıcı adı<input id="targetUser" placeholder="Oyuncu adı" style="display:block;width:100%;padding:10px;border:1px solid #cbded7;border-radius:9px"></label>
+      <label style="display:block;margin:8px 0">Süre (dakika)<input id="actionMinutes" type="number" min="1" max="43200" value="60" style="display:block;width:100%;padding:10px;border:1px solid #cbded7;border-radius:9px"></label>
+      <div class="report-actions"><button id="tempBan">Süreli ban</button><button id="muteUser">Sustur</button><button id="unmuteUser">Susturmayı kaldır</button><button id="resetCount" class="danger">Piksel sayısını sıfırla (Owner)</button></div>
+    </section>
+    <section style="margin:18px 0;padding:14px;border:1px solid var(--line);border-radius:14px;background:#f4faf7">
+      <h2 style="font-size:16px;color:#1c4248">RB · Haritadan alan çiz</h2>
+      <p>Koordinat girmek yerine haritada RB modunu aç. Parmağınla sıfırlanacak dikdörtgen alanı çiz ve RB uygula butonuna bas. Yalnızca Admin ve Owner kullanabilir.</p>
+      <a class="back" href="/?rb=1" style="display:inline-block;margin-top:4px;background:#b94f49;color:white">Haritada RB alanı seç</a>
+    </section>
+    <div id="status" role="status">Bildirimler yükleniyor…</div>
+    <div id="reports"></div>
+    <a class="back" href="/">← Dünya haritasına dön</a>
+  </main>
+<script>
+'use strict';
+const token = localStorage.getItem('pixel-token') || '';
+const statusNode = document.getElementById('status');
+const root = document.getElementById('reports');
+async function request(url, options = {}) {
+  const response = await fetch(url, { ...options, headers: { Authorization: `Bearer ${token}`, ...(options.headers || {}) } });
+  const raw = await response.text();
+  let data;
+  try { data = raw ? JSON.parse(raw) : {}; }
+  catch (_) { throw new Error('Sunucudan geçerli bir yanıt alınamadı. Biraz sonra tekrar dene.'); }
+  if (!response.ok) throw new Error(data.error || 'İşlem tamamlanamadı.');
+  return data;
+}
+async function load() {
+  try {
+    const data = await request('/api/admin/reports');
+    statusNode.textContent = `${data.reports.length} açık bildirim`;
+    root.replaceChildren();
+    if (!data.reports.length) {
+      const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = 'Şu anda incelenecek bildirim yok.'; root.append(empty); return;
+    }
+    data.reports.forEach(report => {
+      const item = document.createElement('section'); item.className = 'report';
+      const info = document.createElement('div'); info.className = 'report-info';
+      info.textContent = report.type === 'chat' ? `Sohbet mesajı · Kullanıcı: ${report.reportedUser} · Bildiren: ${report.reporter} · Sebep: ${report.reason}` : `(${report.x}, ${report.y}) · Piksel sahibi: ${report.pixelBy} · Bildiren: ${report.reporter}`;
+      const actions = document.createElement('div'); actions.className = 'report-actions';
+      const choices = report.type === 'chat' ? [['İncelendi','resolve',false],['1 saat sustur','mute',true],['24 saat banla','ban',true]] : [['İncelendi','resolve',false],['Pikseli kaldır','remove-pixel',true]];
+      for (const [label, action, danger] of choices) {
+        const button = document.createElement('button'); button.textContent = label; if (danger) button.className = 'danger';
+        button.addEventListener('click', async () => {
+          button.disabled = true;
+          try { if(action==='mute'||action==='ban'){await request('/api/admin/chat-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({accountId:report.reportedAccountId,action})});await request(`/api/admin/reports/${encodeURIComponent(report.id)}/resolve`,{method:'POST'});}else await request(`/api/admin/reports/${encodeURIComponent(report.id)}/${action}`, { method: 'POST' }); await 
+async function postAction(url, body) { return request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); }
+for (const [id,action] of [['tempBan','ban'],['muteUser','mute'],['unmuteUser','unmute']]) document.getElementById(id).addEventListener('click',async()=>{try{const username=document.getElementById('targetUser').value.trim();if(!username)throw Error('Kullanıcı adı gir.');const minutes=Number(document.getElementById('actionMinutes').value||60);await postAction('/api/admin/moderate',{username,action,minutes});statusNode.textContent='İşlem uygulandı.';}catch(e){statusNode.textContent=e.message;}});
+document.getElementById('resetCount').addEventListener('click',async()=>{try{const username=document.getElementById('targetUser').value.trim();if(!username)throw Error('Kullanıcı adı gir.');await postAction('/api/owner/reset-pixels',{username});statusNode.textContent='Piksel sayısı sıfırlandı.';}catch(e){statusNode.textContent=e.message;}});
+load(); }
+          catch (error) { statusNode.textContent = error.message; button.disabled = false; }
+        });
+        actions.append(button);
+      }
+      item.append(info, actions); root.append(item);
+    });
+  } catch (error) { statusNode.textContent = error.message; root.replaceChildren(); }
+}
+
+async function postAction(url, body) { return request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); }
+for (const [id,action] of [['tempBan','ban'],['muteUser','mute'],['unmuteUser','unmute']]) document.getElementById(id).addEventListener('click',async()=>{try{const username=document.getElementById('targetUser').value.trim();if(!username)throw Error('Kullanıcı adı gir.');const minutes=Number(document.getElementById('actionMinutes').value||60);await postAction('/api/admin/moderate',{username,action,minutes});statusNode.textContent='İşlem uygulandı.';}catch(e){statusNode.textContent=e.message;}});
+document.getElementById('resetCount').addEventListener('click',async()=>{try{const username=document.getElementById('targetUser').value.trim();if(!username)throw Error('Kullanıcı adı gir.');await postAction('/api/owner/reset-pixels',{username});statusNode.textContent='Piksel sayısı sıfırlandı.';}catch(e){statusNode.textContent=e.message;}});
+load();
+</script>
+</body>
+</html>

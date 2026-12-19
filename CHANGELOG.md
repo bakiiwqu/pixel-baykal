@@ -1,6 +1,6 @@
-# PixelBaykal 7.17.11
+# PixelBaykal 7.17.12
 
-- Haritanın hiç çizilmemesine neden olan eksik arka plan önbelleği değişkenleri tanımlandı.
-- Dünya görünümündeki `land-overview.png` çizimi yeniden çalışır hâle getirildi.
-- Uygulama, stil ve harita görseli önbellek sürümleri 7.17.11 olarak güncellendi.
-- Neon veritabanı yapısı ve kayıtları değiştirilmedi.
+- Zoom seviyesinden bağımsız olarak bellekte yüklü piksellerin çizimi korundu; uzaklaştırınca piksel katmanı gizlenmiyor.
+- Piksel kenarları için stroke çizimi kaldırıldı; komşu renkli pikseller aynı yuvarlanmış ekran sınırlarını kullanarak şeffaf çizgi/seam üretmiyor.
+- Önceden açık kalmış piksel ızgara kenarlıkları bir kez kapatıldı; kullanıcı Ayarlar üzerinden tekrar açabilir.
+- Görünen alan dışındaki yüklenmiş chunk'lar taranmıyor; mevcut piksel verisi zoom sırasında silinmiyor.

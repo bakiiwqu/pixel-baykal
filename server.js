@@ -7,7 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { Server } = require('socket.io');
 const { Pool } = require('pg');
-const { isLandWorld } = require('./public/land-data.js');
+const { isLandWorld, isLandWorldCell } = require('./public/land-data.js');
 
 const app = express();
 const server = http.createServer(app);
@@ -772,7 +772,7 @@ io.on('connection', socket => {
       for (let dy=-half; dy<=half; dy++) for (let dx=-half; dx<=half; dx++) {
         const px=x+dx, py=y+dy;
         if (px>=0 && py>=0 && px<WORLD_SIZE && py<WORLD_SIZE) {
-          if (payload?.landOnly && !isLandWorld(px, py, WORLD_SIZE)) continue;
+          if (payload?.landOnly && !isLandWorldCell(px, py, WORLD_SIZE)) continue;
           const existing = pixels[`${px},${py}`] || null;
           // Empty map background is already white. Never create a white pixel
           // on an empty cell, and never charge for repainting the same color.

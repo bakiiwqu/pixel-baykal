@@ -1,6 +1,8 @@
-# PixelBaykal 7.17.12
+# PixelBaykal 7.17.14
 
-- Zoom seviyesinden bağımsız olarak bellekte yüklü piksellerin çizimi korundu; uzaklaştırınca piksel katmanı gizlenmiyor.
-- Piksel kenarları için stroke çizimi kaldırıldı; komşu renkli pikseller aynı yuvarlanmış ekran sınırlarını kullanarak şeffaf çizgi/seam üretmiyor.
-- Önceden açık kalmış piksel ızgara kenarlıkları bir kez kapatıldı; kullanıcı Ayarlar üzerinden tekrar açabilir.
-- Görünen alan dışındaki yüklenmiş chunk'lar taranmıyor; mevcut piksel verisi zoom sırasında silinmiyor.
+- Şablonlar sekmesi mobil uyumlu Şablon Atölyesi arayüzüyle yenilendi.
+- Görsel yüklemeden önce canlı önizleme, oranı koruyan boyut seçenekleri ve ad düzenleme eklendi.
+- İsteğe bağlı PixelBaykal renk paletine dönüştürme eklendi; şablon modunda renk örnekleme önbelleğe alındı.
+- Harita üzerindeki şablon düzenleme çubuğuna kontrollü küçültme/büyütme düğmeleri eklendi.
+- Uzaklaştırmada alt-piksel pikseller 1 CSS pikseli içinde renk yoğunluğu korunarak birleştiriliyor; piksel kayıtları değiştirilmez.
+- İlk dünya görünümü çok az küçültüldü.

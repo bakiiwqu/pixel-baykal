@@ -7,6 +7,7 @@ const canvas = document.getElementById('world');
 const ctx = canvas.getContext('2d', { alpha: false });
 const WORLD_SIZE = 65536;
 const isLandWorld = window.PIXELBAYKAL_IS_LAND;
+const isLandWorldCell = window.PIXELBAYKAL_IS_LAND_CELL || isLandWorld;
 const COLORS = [
   '#FFFFFF','#E4E4E4','#888888','#222222','#FFA7D1','#E50000',
   '#E59500','#A06A42','#E5D900','#94E044','#02BE01','#00D3DD',
@@ -20,12 +21,13 @@ let pixels = new Map();
 // Spatial index: draw only pixels in visible 256x256 world chunks.
 const PIXEL_CHUNK_SIZE = 256;
 // 7.17.12: turn off the old grid outline once; it can still be enabled in Settings.
-if (localStorage.getItem('pixel-grid-outline-version') !== '7.17.12') {
+if (localStorage.getItem('pixel-grid-outline-version') !== '7.17.13') {
   localStorage.setItem('pixel-grid-outline', 'off');
-  localStorage.setItem('pixel-grid-outline-version', '7.17.12');
+  localStorage.setItem('pixel-grid-outline-version', '7.17.13');
 }
 
 const pixelChunks = new Map();
+let showPixelOutlines = localStorage.getItem('pixel-grid-outline') === 'on';
 let drawQueued = false;
 // Cached canvas background state; required before the first drawFrame().
 let cachedBackground = null;
@@ -46,7 +48,8 @@ let brushSize = 1;
 let landOnlyPaint = localStorage.getItem('pixel-land-only') === 'on';
 let featureData={templates:[],clans:[],posts:[],clan:null};
 let featureDataLoadedAt=0;
-let activeTemplate=null, templateImage=null, templateMode=false;
+let activeTemplate=null, templateImage=null, templatePixelData=null, templateMode=false;
+let templatePaletteMatch = localStorage.getItem('pixel-template-palette') !== 'off';
 let templateDrag=null, templateMoveMode=false, templateAdjustPinch=null;
 let templateOverlayVisible=localStorage.getItem('pixel-template-overlay')!=='off';
 let replyToId = null;
@@ -89,14 +92,14 @@ const LAND_TILE_CACHE_LIMIT = 40;
 const LAND_OVERVIEW_ZOOM = 0.05;
 const LAND_OVERVIEW_IMAGE = new Image();
 LAND_OVERVIEW_IMAGE.decoding = 'async';
-LAND_OVERVIEW_IMAGE.src = '/land-overview.png?v=7.17.12';
+LAND_OVERVIEW_IMAGE.src = '/land-overview.png?v=7.17.14';
 LAND_OVERVIEW_IMAGE.addEventListener('load', () => draw());
 let landTileRequestTimer = null;
 let queuedLandTiles = new Map();
 let landTileWorker = null;
 try {
   if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
-    landTileWorker = new Worker('/land-worker.js?v=7.17.12');
+    landTileWorker = new Worker('/land-worker.js?v=7.17.14');
     landTileWorker.onmessage = event => {
       const message = event.data || {};
       if (message.key) pendingLandTiles.delete(message.key);
@@ -154,7 +157,7 @@ function resize() {
   canvas.height = Math.round(height * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (!camera.zoom) {
-    camera.zoom = Math.min(width / WORLD_SIZE, height / WORLD_SIZE) * 0.96;
+    camera.zoom = Math.min(width / WORLD_SIZE, height / WORLD_SIZE) * 0.92;
     camera.x = WORLD_SIZE / 2;
     camera.y = WORLD_SIZE / 2;
   }
@@ -287,20 +290,53 @@ function drawFrame() {
   const maxCX = Math.floor(pixelMaxX / PIXEL_CHUNK_SIZE);
   const minCY = Math.floor(pixelMinY / PIXEL_CHUNK_SIZE);
   const maxCY = Math.floor(pixelMaxY / PIXEL_CHUNK_SIZE);
-  for (const [chunkId, bucket] of pixelChunks) {
-    const split = chunkId.indexOf(':');
-    const cx = Number(chunkId.slice(0, split));
-    const cy = Number(chunkId.slice(split + 1));
-    if (cx < minCX || cx > maxCX || cy < minCY || cy > maxCY) continue;
-    for (const pixel of bucket.values()) {
-      if (pixel.x < pixelMinX || pixel.x > pixelMaxX || pixel.y < pixelMinY || pixel.y > pixelMaxY) continue;
-      const sx0 = Math.round((pixel.x - camera.x) * camera.zoom + width / 2);
-      const sy0 = Math.round((pixel.y - camera.y) * camera.zoom + height / 2);
-      const sx1 = Math.round((pixel.x + 1 - camera.x) * camera.zoom + width / 2);
-      const sy1 = Math.round((pixel.y + 1 - camera.y) * camera.zoom + height / 2);
-      if (sx1 <= sx0 || sy1 <= sy0) continue;
-      ctx.fillStyle = pixel.color;
-      ctx.fillRect(sx0, sy0, sx1 - sx0, sy1 - sy0);
+  if (camera.zoom < 1) {
+    // Sub-pixel world cells are composited into fixed 1-CSS-pixel screen bins.
+    // This preserves the visual density of placed pixels while preventing them
+    // from flickering/disappearing or being artificially enlarged while zooming out.
+    const bins = new Map();
+    for (const [chunkId, bucket] of pixelChunks) {
+      const split = chunkId.indexOf(':');
+      const cx = Number(chunkId.slice(0, split));
+      const cy = Number(chunkId.slice(split + 1));
+      if (cx < minCX || cx > maxCX || cy < minCY || cy > maxCY) continue;
+      for (const pixel of bucket.values()) {
+        if (pixel.x < pixelMinX || pixel.x > pixelMaxX || pixel.y < pixelMinY || pixel.y > pixelMaxY) continue;
+        const sx = Math.floor((pixel.x - camera.x) * camera.zoom + width / 2);
+        const sy = Math.floor((pixel.y - camera.y) * camera.zoom + height / 2);
+        if (sx < 0 || sy < 0 || sx >= width || sy >= height) continue;
+        const key = sy * Math.ceil(width) + sx;
+        let bin = bins.get(key);
+        if (!bin) { bin = { x: sx, y: sy, colors: new Map() }; bins.set(key, bin); }
+        bin.colors.set(pixel.color, (bin.colors.get(pixel.color) || 0) + 1);
+      }
+    }
+    for (const bin of bins.values()) {
+      let color = '#ffffff', count = -1;
+      for (const [candidate, n] of bin.colors) if (n > count) { color = candidate; count = n; }
+      ctx.fillStyle = color;
+      ctx.fillRect(bin.x, bin.y, 1, 1);
+    }
+  } else {
+    for (const [chunkId, bucket] of pixelChunks) {
+      const split = chunkId.indexOf(':');
+      const cx = Number(chunkId.slice(0, split));
+      const cy = Number(chunkId.slice(split + 1));
+      if (cx < minCX || cx > maxCX || cy < minCY || cy > maxCY) continue;
+      for (const pixel of bucket.values()) {
+        if (pixel.x < pixelMinX || pixel.x > pixelMaxX || pixel.y < pixelMinY || pixel.y > pixelMaxY) continue;
+        const sx0 = Math.floor((pixel.x - camera.x) * camera.zoom + width / 2);
+        const sy0 = Math.floor((pixel.y - camera.y) * camera.zoom + height / 2);
+        const sx1 = Math.ceil((pixel.x + 1 - camera.x) * camera.zoom + width / 2);
+        const sy1 = Math.ceil((pixel.y + 1 - camera.y) * camera.zoom + height / 2);
+        if (sx1 <= sx0 || sy1 <= sy0) continue;
+        ctx.fillStyle = pixel.color;
+        ctx.fillRect(sx0, sy0, sx1 - sx0, sy1 - sy0);
+        if (showPixelOutlines && sx1 - sx0 > 2 && sy1 - sy0 > 2) {
+          ctx.strokeStyle = 'rgba(20,35,48,.28)'; ctx.lineWidth = 0.65;
+          ctx.strokeRect(sx0 + 0.3, sy0 + 0.3, sx1 - sx0 - 0.6, sy1 - sy0 - 0.6);
+        }
+      }
     }
   }
 
@@ -399,7 +435,10 @@ function placeAt(screenX, screenY) {
     const ix=Math.floor((point.x-activeTemplate.x)/activeTemplate.width*templateImage.naturalWidth);
     const iy=Math.floor((point.y-activeTemplate.y)/activeTemplate.height*templateImage.naturalHeight);
     if(ix<0||iy<0||ix>=templateImage.naturalWidth||iy>=templateImage.naturalHeight){toast('Şablonun dışına çıktın.');return;}
-    const sample=document.createElement('canvas');sample.width=sample.height=1;const sc=sample.getContext('2d',{willReadFrequently:true});sc.drawImage(templateImage,ix,iy,1,1,0,0,1,1);const d=sc.getImageData(0,0,1,1).data;if(d[3]<20)return;color='#'+[d[0],d[1],d[2]].map(v=>v.toString(16).padStart(2,'0')).join('');
+    if (!templatePixelData) cacheTemplatePixels();
+    if (!templatePixelData) return;
+    const offset=(iy*templateImage.naturalWidth+ix)*4; const d=templatePixelData;
+    if(d[offset+3]<20)return;color='#'+[d[offset],d[offset+1],d[offset+2]].map(v=>v.toString(16).padStart(2,'0')).join('');
   }
   // Paint locally on the same interaction frame. The server remains authoritative,
   // but the player should never wait for PostgreSQL before seeing the brush stroke.
@@ -413,7 +452,7 @@ function placeAt(screenX, screenY) {
     for (let dx = -half; dx <= half; dx++) {
       const x = point.x + dx, y = point.y + dy;
       if (x < 0 || y < 0 || x >= WORLD_SIZE || y >= WORLD_SIZE) continue;
-      if (landOnlyPaint && !isLandWorld(x, y, WORLD_SIZE)) continue;
+      if (landOnlyPaint && !isLandWorldCell(x, y, WORLD_SIZE)) continue;
       const key = `${x},${y}`;
       const previous = pixels.get(key) || null;
       // Empty map cells are not pixels. White is the map's empty-land color,
@@ -666,7 +705,7 @@ async function restoreSession() {
   try {
     const data = await apiJson('/api/me', { headers: { Authorization: `Bearer ${savedToken}` } });
     setAccount(data.account);
-    if(!activeTemplate && localStorage.getItem('pixel-active-template')){try{const fd=await featureApi('/api/features');featureData=fd;const saved=(fd.templates||[]).find(t=>t.id===localStorage.getItem('pixel-active-template'));if(saved){activeTemplate=saved;templateImage=new Image();templateImage.onload=draw;templateImage.src=saved.image;}}catch{}}
+    if(!activeTemplate && localStorage.getItem('pixel-active-template')){try{const fd=await featureApi('/api/features');featureData=fd;const saved=(fd.templates||[]).find(t=>t.id===localStorage.getItem('pixel-active-template'));if(saved){activeTemplate=saved;templateImage=new Image();templateImage.onload=()=>{cacheTemplatePixels();draw();};templateImage.src=saved.image;}}catch{}}
     socket.auth = { token: savedToken };
     if (socket.connected) socket.emit('session:refresh');
   } catch (error) {
@@ -704,7 +743,7 @@ document.getElementById('authForm').addEventListener('submit', async event => {
     savedToken = data.token;
     localStorage.setItem(tokenKey, savedToken);
     setAccount(data.account);
-    if(!activeTemplate && localStorage.getItem('pixel-active-template')){try{const fd=await featureApi('/api/features');featureData=fd;const saved=(fd.templates||[]).find(t=>t.id===localStorage.getItem('pixel-active-template'));if(saved){activeTemplate=saved;templateImage=new Image();templateImage.onload=draw;templateImage.src=saved.image;}}catch{}}
+    if(!activeTemplate && localStorage.getItem('pixel-active-template')){try{const fd=await featureApi('/api/features');featureData=fd;const saved=(fd.templates||[]).find(t=>t.id===localStorage.getItem('pixel-active-template'));if(saved){activeTemplate=saved;templateImage=new Image();templateImage.onload=()=>{cacheTemplatePixels();draw();};templateImage.src=saved.image;}}catch{}}
     socket.auth = { token: savedToken };
     if (socket.connected) socket.disconnect();
     socket.connect();
@@ -742,9 +781,10 @@ async function loadFeatures(force=true){
  if(!force && featureDataLoadedAt && Date.now()-featureDataLoadedAt<12000){renderFeatures();return;}
  try{featureData=await featureApi('/api/features');featureDataLoadedAt=Date.now();renderFeatures();}catch(e){toast(e.message);}
 }
-function featureImage(file,max=512){
- return new Promise((resolve,reject)=>{const img=new Image(),u=URL.createObjectURL(file);img.onload=()=>{const scale=Math.min(1,max/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.width*scale));c.height=Math.max(1,Math.round(img.height*scale));c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);resolve({data:c.toDataURL('image/webp',.72),width:c.width,height:c.height});};img.onerror=reject;img.src=u;});
+function featureImage(file,max=512,paletteMatch=false){
+ return new Promise((resolve,reject)=>{const img=new Image(),u=URL.createObjectURL(file);img.onload=()=>{try{const scale=Math.min(1,max/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.width*scale));c.height=Math.max(1,Math.round(img.height*scale));const cx=c.getContext('2d',{willReadFrequently:true});cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(img,0,0,c.width,c.height);if(paletteMatch){const frame=cx.getImageData(0,0,c.width,c.height),data=frame.data,palette=COLORS.map(hex=>[parseInt(hex.slice(1,3),16),parseInt(hex.slice(3,5),16),parseInt(hex.slice(5,7),16)]);for(let i=0;i<data.length;i+=4){if(data[i+3]<20)continue;let best=0,dist=Infinity;for(let j=0;j<palette.length;j++){const dr=data[i]-palette[j][0],dg=data[i+1]-palette[j][1],db=data[i+2]-palette[j][2],d=dr*dr+dg*dg+db*db;if(d<dist){dist=d;best=j;}}data[i]=palette[best][0];data[i+1]=palette[best][1];data[i+2]=palette[best][2];}cx.putImageData(frame,0,0);}URL.revokeObjectURL(u);resolve({data:c.toDataURL(paletteMatch?'image/png':'image/webp',paletteMatch?undefined:0.9),width:c.width,height:c.height});}catch(err){URL.revokeObjectURL(u);reject(err);}};img.onerror=()=>{URL.revokeObjectURL(u);reject(new Error('Görsel okunamadı.'));};img.src=u;});
 }
+function cacheTemplatePixels(){if(!templateImage?.complete||!templateImage.naturalWidth)return;const c=document.createElement('canvas');c.width=templateImage.naturalWidth;c.height=templateImage.naturalHeight;const tc=c.getContext('2d',{willReadFrequently:true});tc.drawImage(templateImage,0,0);templatePixelData=tc.getImageData(0,0,c.width,c.height).data;}
 function renderFeatures(){
  const root=document.getElementById('featureContent'); if(!root)return;
  root.innerHTML='<div id="featureView"></div>';
@@ -756,10 +796,24 @@ function showFeatureTab(tab){
   v.innerHTML='<h3>Günlük sıralama</h3><p>Bugün en çok piksel yerleştiren oyuncular.</p><div id="detailedStats" class="detailed-stats"><div class="stats-loading">Sıralama yükleniyor…</div></div>';
   featureApi('/api/leaderboard/daily').then(data=>{const root=document.getElementById('detailedStats');if(!root)return;const rows=data.leaderboard||[];root.innerHTML=rows.length?rows.map((u,i)=>`<div class="detailed-stat"><small>#${i+1} · ${escapeFeature(u.name)}</small><strong>${Number(u.count||0).toLocaleString('tr-TR')} px</strong></div>`).join(''):'Bugün henüz sıralama verisi yok.';}).catch(e=>{const root=document.getElementById('detailedStats');if(root)root.textContent=e.message;});
  }else if(tab==='templates'){
-  v.innerHTML=`<h3>Şablonlarım</h3><p>Görseli seçtiğinde doğrudan haritaya geçersin. Parmağınla sürükleyerek taşı, iki parmağınla yakınlaştırıp küçülterek boyutlandır. Bitirince Tamam'a bas.</p><label>Şablon adı<input id="tplName" placeholder="Şablon adı" maxlength="32"></label><label>Galeriden görsel seç<input id="tplFile" type="file" accept="image/png,image/jpeg,image/webp"></label><label class="template-overlay-setting"><input id="tplOverlayVisible" type="checkbox" ${templateOverlayVisible?'checked':''}> Şablonu normal modda da haritada göster</label><div id="tplList"></div>`;
+  v.innerHTML=`<h3>Şablon Atölyesi</h3><p>Görselini yükle, önizlemesini kontrol et ve haritaya yerleştir. Şablon renkleri doğrudan kalemle örneklenir.</p>
+  <div class="template-workbench"><div class="template-upload-card"><label>Şablon adı<input id="tplName" placeholder="Örn. Türkiye bayrağı" maxlength="32"></label>
+  <label class="template-file-button">Görsel seç<input id="tplFile" type="file" accept="image/png,image/jpeg,image/webp"></label>
+  <label>En büyük boyut<select id="tplMaxSize"><option value="128">128 px · Küçük</option><option value="256" selected>256 px · Dengeli</option><option value="384">384 px · Detaylı</option><option value="512">512 px · Çok detaylı</option></select></label>
+  <label class="template-check"><input id="tplPaletteMatch" type="checkbox" ${templatePaletteMatch?'checked':''}> Renkleri PixelBaykal paletine uyarla</label>
+  <label class="template-check"><input id="tplOverlayVisible" type="checkbox" ${templateOverlayVisible?'checked':''}> Haritada şablon önizlemesini göster</label>
+  <button id="tplUploadButton" class="template-primary" disabled>Haritaya yerleştir</button></div>
+  <div class="template-preview-card"><div class="template-preview-stage"><img id="tplLivePreview" alt="Şablon önizlemesi"><span id="tplPreviewEmpty">Görsel seçince önizleme burada görünecek</span></div><div class="template-preview-meta"><b id="tplPreviewName">Henüz görsel seçilmedi</b><small id="tplPreviewSize">En-boy oranı korunur</small></div></div></div><div id="tplList"></div>`;
+  const fileInput=document.getElementById('tplFile'), preview=document.getElementById('tplLivePreview'), uploadButton=document.getElementById('tplUploadButton');
+  let pendingTemplateImage=null, pendingTemplateFile=null;
   document.getElementById('tplOverlayVisible').onchange=e=>{templateOverlayVisible=e.target.checked;localStorage.setItem('pixel-template-overlay',templateOverlayVisible?'on':'off');draw();};
-  const list=document.getElementById('tplList');(featureData.templates||[]).forEach(t=>{const row=document.createElement('div');row.className='feature-row';row.innerHTML=`<img src="${t.image}"><span>${escapeFeature(t.name)}<small>${t.x}, ${t.y} · ${t.width}×${t.height}</small></span>`;const use=document.createElement('button');use.textContent='Seç';use.onclick=()=>activateTemplate(t,false);const move=document.createElement('button');move.textContent='Düzenle';move.onclick=()=>activateTemplate(t,true);const del=document.createElement('button');del.textContent='Sil';del.onclick=async()=>{await featureApi('/api/templates/'+t.id,'DELETE');if(activeTemplate?.id===t.id){activeTemplate=null;templateImage=null;localStorage.removeItem('pixel-active-template');draw();}await loadFeatures();showFeatureTab('templates');};row.append(use,move,del);list.append(row);});
-  document.getElementById('tplFile').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;const im=await featureImage(f,512);const name=document.getElementById('tplName').value.trim()||f.name.replace(/\.[^.]+$/,'').slice(0,32)||'Şablon';const tx=Math.round(WORLD_SIZE*(35+180)/360-im.width/2);const ty=Math.round(mapY(39)-im.height/2);const result=await featureApi('/api/templates','POST',{name,image:im.data,x:tx,y:ty,width:im.width,height:im.height});const item=result.template||result;await loadFeatures();activateTemplate(item,true,true);toast('Şablon haritaya eklendi. Taşı ve boyutlandır, sonra Tamam’a bas.');}catch(err){toast(err.message||'Şablon yüklenemedi.');e.target.value='';}};
+  document.getElementById('tplPaletteMatch').onchange=e=>{templatePaletteMatch=e.target.checked;localStorage.setItem('pixel-template-palette',templatePaletteMatch?'on':'off');if(pendingTemplateFile)prepareTemplatePreview(pendingTemplateFile);};
+  async function prepareTemplatePreview(file){try{pendingTemplateFile=file;uploadButton.disabled=true;document.getElementById('tplPreviewName').textContent='Görsel hazırlanıyor…';const max=Number(document.getElementById('tplMaxSize').value||256);pendingTemplateImage=await featureImage(file,max,templatePaletteMatch);preview.src=pendingTemplateImage.data;preview.hidden=false;document.getElementById('tplPreviewEmpty').hidden=true;document.getElementById('tplPreviewName').textContent=document.getElementById('tplName').value.trim()||file.name.replace(/\.[^.]+$/,'');document.getElementById('tplPreviewSize').textContent=`${pendingTemplateImage.width} × ${pendingTemplateImage.height} px · Oran korundu`;uploadButton.disabled=false;}catch(err){toast(err.message||'Önizleme hazırlanamadı.');}}
+  fileInput.onchange=e=>{const f=e.target.files?.[0];if(f)prepareTemplatePreview(f);};
+  document.getElementById('tplMaxSize').onchange=()=>{if(pendingTemplateFile)prepareTemplatePreview(pendingTemplateFile);};
+  document.getElementById('tplName').oninput=()=>{const n=document.getElementById('tplName').value.trim();document.getElementById('tplPreviewName').textContent=n||pendingTemplateFile?.name||'Şablon önizlemesi';};
+  uploadButton.onclick=async()=>{try{if(!pendingTemplateImage)throw Error('Önce bir görsel seç.');const name=document.getElementById('tplName').value.trim()||pendingTemplateFile.name.replace(/\.[^.]+$/,'').slice(0,32)||'Şablon';const im=pendingTemplateImage;const tx=Math.round(WORLD_SIZE*(35+180)/360-im.width/2);const ty=Math.round(mapY(39)-im.height/2);uploadButton.disabled=true;const result=await featureApi('/api/templates','POST',{name,image:im.data,x:tx,y:ty,width:im.width,height:im.height});const item=result.template||result;await loadFeatures(true);activateTemplate(item,true,true);toast('Şablon haritaya yerleştirildi. Tek parmakla taşı, iki parmakla boyutlandır.');}catch(err){toast(err.message||'Şablon yüklenemedi.');uploadButton.disabled=false;}};
+  const list=document.getElementById('tplList');(featureData.templates||[]).forEach(t=>{const row=document.createElement('div');row.className='feature-row template-saved-row';row.innerHTML=`<img src="${t.image}" alt=""><span><b>${escapeFeature(t.name)}</b><small>${t.width} × ${t.height} px</small></span>`;const use=document.createElement('button');use.textContent='Seç';use.onclick=()=>activateTemplate(t,false);const move=document.createElement('button');move.textContent='Düzenle';move.onclick=()=>activateTemplate(t,true);const del=document.createElement('button');del.textContent='Sil';del.onclick=async()=>{if(!confirm('Bu şablon silinsin mi?'))return;await featureApi('/api/templates/'+t.id,'DELETE');if(activeTemplate?.id===t.id){activeTemplate=null;templateImage=null;templatePixelData=null;localStorage.removeItem('pixel-active-template');draw();}await loadFeatures(true);showFeatureTab('templates');};row.append(use,move,del);list.append(row);});
  }else if(tab==='clans'){
   v.innerHTML=`<h3>Klanlar</h3><p>Klanını yönet veya diğer klanları keşfet.</p>${featureData.clan?`<div class="clan-current">${featureData.clan.image?`<img src="${featureData.clan.image}" alt="Klan fotoğrafı" style="width:76px;height:76px;object-fit:cover;border-radius:14px">`:''}<h3>${escapeFeature(featureData.clan.name)}</h3><p>${escapeFeature(featureData.clan.description||'')}</p><p>${featureData.clan.members.length} üye · ${Number(featureData.clan.totalPixels||0).toLocaleString('tr-TR')} toplam px</p><button id="editClanProfile">Klan profilini düzenle</button><div id="clanEditForm" hidden><label>Klan adı<input id="editClanName" maxlength="24" value="${escapeFeature(featureData.clan.name)}"></label><label>Açıklama<input id="editClanDesc" maxlength="160" value="${escapeFeature(featureData.clan.description||'')}"></label><label>Klan profil fotoğrafı<input id="editClanImage" type="file" accept="image/png,image/jpeg,image/webp"></label><button id="saveClanProfile">Kaydet</button></div><button id="leaveClan">Klandan ayrıl</button></div>`:''}<button id="showClanCreate" type="button">＋ Yeni klan oluştur</button><div id="clanCreateForm" hidden><label>Klan adı<input id="clanName" maxlength="24"></label><label>Açıklama<input id="clanDesc" maxlength="160"></label><label>Klan görseli<input id="clanImage" type="file" accept="image/png,image/jpeg,image/webp"></label><button id="createClan">Klan kur</button></div><h4>Diğer klanlar</h4><div id="clanList"></div>`;
   if(featureData.clan){document.getElementById('editClanProfile').onclick=()=>{document.getElementById('clanEditForm').hidden=!document.getElementById('clanEditForm').hidden;};document.getElementById('saveClanProfile').onclick=async()=>{try{const file=document.getElementById('editClanImage').files[0];const image=file?(await featureImage(file,512)).data:featureData.clan.image;await featureApi('/api/clans/'+featureData.clan.id,'PUT',{name:document.getElementById('editClanName').value,description:document.getElementById('editClanDesc').value,image});toast('Klan profili güncellendi.');await loadFeatures();showFeatureTab('clans');}catch(e){toast(e.message);}};}
@@ -773,7 +827,7 @@ function showFeatureTab(tab){
   const list=document.getElementById('postList');(featureData.posts||[]).forEach(p=>{const r=document.createElement('div');r.className='feature-row';r.innerHTML=`<img src="${p.image}"><span><b>${escapeFeature(p.title)}</b><small>${escapeFeature(p.author)} · ${escapeFeature(p.description||'')}</small></span>`;const b=document.createElement('button');b.textContent='Şablonlarıma ekle';b.onclick=async()=>{try{await featureApi('/api/posts/'+p.id+'/add-template','POST',{x:Math.floor(camera.x),y:Math.floor(camera.y)});toast('Şablonlarına eklendi.');await loadFeatures();}catch(e){toast(e.message);}};r.append(b);if(['owner','admin'].includes(account?.role)){const del=document.createElement('button');del.textContent='Gönderiyi sil';del.className='danger';del.onclick=async()=>{if(!confirm('Bu gönderi silinsin mi?'))return;try{await featureApi('/api/admin/posts/'+p.id,'DELETE');await loadFeatures();showFeatureTab('posts');}catch(e){toast(e.message);}};r.append(del);}list.append(r);});
  }else if(tab==='settings'){
   v.innerHTML=`<h3>Görünüm</h3><label>Arayüz teması<select id="themeChoice"><option value="mint">Mint</option><option value="dark">Koyu</option><option value="ocean">Okyanus</option><option value="sunset">Gün batımı</option></select></label><label class="template-overlay-setting"><input id="templateOverlayChoice" type="checkbox" ${templateOverlayVisible?'checked':''}> Şablonları normal modda göster</label><label class="template-overlay-setting"><input id="pixelGridOutlineChoice" type="checkbox" ${localStorage.getItem('pixel-grid-outline')==='on'?'checked':''}> Piksellerin kenar çizgilerini göster</label><p>Tema ve görünüm tercihleri bu cihazda saklanır.</p>`;
-  const sel=document.getElementById('themeChoice');sel.value=localStorage.getItem('pixel-theme')==='newyear'?'mint':(localStorage.getItem('pixel-theme')||'mint');sel.onchange=()=>{document.body.dataset.theme=sel.value;localStorage.setItem('pixel-theme',sel.value);localStorage.setItem('pixel-theme-version','1');draw();};document.getElementById('templateOverlayChoice').onchange=e=>{templateOverlayVisible=e.target.checked;localStorage.setItem('pixel-template-overlay',templateOverlayVisible?'on':'off');draw();};document.getElementById('pixelGridOutlineChoice').onchange=e=>{localStorage.setItem('pixel-grid-outline',e.target.checked?'on':'off');draw();};
+  const sel=document.getElementById('themeChoice');sel.value=localStorage.getItem('pixel-theme')==='newyear'?'mint':(localStorage.getItem('pixel-theme')||'mint');sel.onchange=()=>{document.body.dataset.theme=sel.value;localStorage.setItem('pixel-theme',sel.value);localStorage.setItem('pixel-theme-version','1');draw();};document.getElementById('templateOverlayChoice').onchange=e=>{templateOverlayVisible=e.target.checked;localStorage.setItem('pixel-template-overlay',templateOverlayVisible?'on':'off');draw();};document.getElementById('pixelGridOutlineChoice').onchange=e=>{showPixelOutlines=e.target.checked;localStorage.setItem('pixel-grid-outline',showPixelOutlines?'on':'off');draw();};
  }else if(tab==='staff'){
   const isOwner=Boolean(account?.owner||account?.role==='owner');
   v.innerHTML=`<h3>Admin Panel</h3><p>Yetkiler, moderasyon ve oyuncu yönetimi tek panelde.</p>${isOwner?`<h4>Rol yönetimi</h4><label>Kullanıcı adı<input id="staffName"></label><label>Rol<select id="staffRole"><option value="player">Oyuncu</option><option value="moderator">Moderatör</option><option value="admin">Admin</option></select></label><button id="staffSave">Yetkiyi kaydet</button>`:''}<hr><h4>Oyuncu işlemleri</h4><label>Kullanıcı adı<input id="banName" placeholder="Oyuncu adı"></label><label>İşlem süresi (dakika)<input id="banMinutes" type="number" min="1" max="43200" value="60"></label><div class="admin-action-grid"><button id="tempBanNow">Süreli ban</button>${isOwner?`<button id="permBanNow">Kalıcı ban</button>`:''}<button id="unbanNow">Banı kaldır</button><button id="muteNow">Sustur</button><button id="unmuteNow">Susturmayı kaldır</button></div><h4>Sonsuz enerji</h4><p>Seçilen oyuncuya sınırsız enerji ver veya geri al.</p><div class="admin-action-grid"><button id="energyOn">Sonsuz enerji ver</button><button id="energyOff">Sonsuz enerjiyi kaldır</button></div>${isOwner?`<h4>Owner işlemleri</h4><button id="resetCount" class="danger">Oyuncunun piksel sayısını sıfırla</button>`:''}<h4>RB</h4><p>Haritada alanı parmağınla çizerek sıfırla.</p><button id="openRBPanel">Haritada RB alanı seç</button>`;
@@ -793,7 +847,7 @@ function showFeatureTab(tab){
 }
 function escapeFeature(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function activateTemplate(t,adjust=false,focusTurkey=false){
- activeTemplate={...t};localStorage.setItem('pixel-active-template',t.id);templateMode=false;templateMoveMode=Boolean(adjust);templateImage=new Image();templateImage.onload=draw;templateImage.src=t.image;
+ activeTemplate={...t};localStorage.setItem('pixel-active-template',t.id);templateMode=false;templateMoveMode=Boolean(adjust);templateImage=new Image();templatePixelData=null;templateImage.onload=()=>{cacheTemplatePixels();draw();};templateImage.src=t.image;
  if(focusTurkey){camera.x=(35+180)/360*WORLD_SIZE;camera.y=mapY(39);camera.zoom=Math.max(camera.zoom,0.35);}
  closeModal('profileModal');document.getElementById('templateEditorBar').hidden=!templateMoveMode;draw();requestViewport();
  if(adjust)toast('Tek parmakla taşı, iki parmakla boyutlandır.');else toast('Şablon seçildi. Kalem menüsünden Şablon modunu açabilirsin.');
@@ -801,6 +855,9 @@ function activateTemplate(t,adjust=false,focusTurkey=false){
 
 document.getElementById('profileButton').addEventListener('click', () => document.getElementById('profileModal').classList.remove('hidden'));
 document.getElementById('adminHomeButton')?.addEventListener('click',()=>{document.getElementById('profileModal').classList.remove('hidden');document.querySelector('[data-profile-tab="staff"]')?.click();});
+function scaleActiveTemplate(factor){if(!activeTemplate)return;const cx=activeTemplate.x+activeTemplate.width/2,cy=activeTemplate.y+activeTemplate.height/2;const w=Math.max(8,Math.min(4096,Math.round(activeTemplate.width*factor))),h=Math.max(8,Math.min(4096,Math.round(activeTemplate.height*factor)));activeTemplate.width=w;activeTemplate.height=h;activeTemplate.x=Math.max(0,Math.round(cx-w/2));activeTemplate.y=Math.max(0,Math.round(cy-h/2));draw();}
+document.getElementById('templateSizeDown')?.addEventListener('click',()=>scaleActiveTemplate(0.9));
+document.getElementById('templateSizeUp')?.addEventListener('click',()=>scaleActiveTemplate(1.1));
 document.getElementById('templateEditorDone').addEventListener('click',async()=>{if(!activeTemplate)return;try{await featureApi('/api/templates/'+activeTemplate.id,'PUT',{x:activeTemplate.x,y:activeTemplate.y,width:activeTemplate.width,height:activeTemplate.height});templateMoveMode=false;templateDrag=null;templateAdjustPinch=null;document.getElementById('templateEditorBar').hidden=true;templateOverlayVisible=true;localStorage.setItem('pixel-template-overlay','on');draw();toast('Şablon konumu ve boyutu kaydedildi.');}catch(e){toast(e.message);}});
 document.querySelectorAll('[data-profile-tab]').forEach(btn=>btn.addEventListener('click',async()=>{
  const tab=btn.dataset.profileTab;

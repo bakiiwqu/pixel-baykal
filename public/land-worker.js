@@ -1,6 +1,6 @@
 'use strict';
 
-importScripts('/land-data.js?v=6.8.0');
+importScripts('/land-data.js?v=7.17.13');
 
 const WORLD_SIZE = 65536;
 const LAND_TILE_CELLS = 256;
@@ -86,10 +86,7 @@ self.onmessage = event => {
     ctx.fillStyle = '#ffffff';
     for (const item of pathsForTile(landPaths, landIndex, tileMinX, tileMinY, tileMaxX, tileMaxY)) {
       ctx.fill(item.path);
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = Math.max(1, cellWorld * 1.8);
-      ctx.lineJoin = 'round';
-      ctx.stroke(item.path);
+      // No coastline stroke: land tiles stay solid opaque white with hard pixel edges.
     }
     ctx.globalCompositeOperation = 'destination-out';
     for (const item of pathsForTile(lakePaths, lakeIndex, tileMinX, tileMinY, tileMaxX, tileMaxY)) ctx.fill(item.path);
